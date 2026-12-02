@@ -49,15 +49,19 @@ Until someone has 30 real posts, the model also uses the bundled LinkedIn sample
 
 Each teammate then adds their own Buffer key and connects their own Canva and Google Drive.
 
-## Deploying (Streamlit Community Cloud)
+## Deploying
 
-Main file `app/streamlit_app.py`, packages from `requirements.txt`, settings in Secrets. Note: Streamlit
-Cloud's disk resets on restart, which would erase `data/` (accounts, drafts, uploads). For real team use, put
-`APP_DATA_DIR` on a persistent disk (a VM, Render/Railway volume) or move the database to a hosted one.
+**Hostinger VPS (recommended):** follow [deploy/DEPLOY.md](deploy/DEPLOY.md). One script (`deploy/setup.sh`)
+sets up the app as a service behind Nginx with HTTPS, a firewall and nightly backups. Updates afterwards:
+`git push`, then `sudo linkedin-agent-update` on the server.
+
+Avoid Streamlit Community Cloud for team use: its disk resets on restart, which erases `data/` (accounts,
+drafts, uploads).
 
 ## Layout
 
 ```
+deploy/                  VPS setup script, service, Nginx config, backup and update scripts, DEPLOY.md
 app/streamlit_app.py     sign-in, navigation
 app/views/               dashboard, review, ai_marketing, data, connections, account, team
 src/linkedin_agent/

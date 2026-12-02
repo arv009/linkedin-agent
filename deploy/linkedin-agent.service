@@ -1,0 +1,30 @@
+# systemd service for LinkedIn Agent. setup.sh fills in the @...@ values and installs it as
+# /etc/systemd/system/linkedin-agent.service
+[Unit]
+Description=LinkedIn Agent (Streamlit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@APP_USER@
+Group=@APP_USER@
+WorkingDirectory=@CODE_DIR@
+EnvironmentFile=@ENV_FILE@
+Environment=APP_DATA_DIR=@DATA_DIR@
+# Streamlit keeps a small settings folder in $HOME; the code folder is read-only, so use the data folder.
+Environment=HOME=@DATA_DIR@
+ExecStart=@APP_DIR@/venv/bin/python -m streamlit run app/streamlit_app.py \
+    --server.address 127.0.0.1 --server.port 8501 --server.headless true \
+    --server.maxUploadSize 50 --server.fileWatcherType none --browser.gatherUsageStats false
+Restart=always
+RestartSec=5
+
+# Hardening: the app can only write to its data folder.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=@DATA_DIR@
+
+[Install]
+WantedBy=multi-user.target
