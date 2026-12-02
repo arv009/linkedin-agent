@@ -1,0 +1,8 @@
+.env
+.streamlit/secrets.toml
+data/app.db
+data/.secret_key
+data/users/
+.venv
+__pycache__/
+.DS_Store
