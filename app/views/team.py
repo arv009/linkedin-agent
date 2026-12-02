@@ -3,6 +3,7 @@ import os
 
 import pandas as pd
 import streamlit as st
+import ui
 from ui import flash, is_admin, show_flash, uid
 
 from linkedin_agent import auth
@@ -11,8 +12,8 @@ if not is_admin():
     st.error("Only admins can manage the team.")
     st.stop()
 
-st.title("Team")
-st.caption("Everyone has their own workspace: their own data, drafts, model and connections.")
+ui.header("Team", "Everyone has their own workspace: their own data, drafts, model and connections.",
+          eyebrow="Settings")
 show_flash()
 
 code = os.getenv("SIGNUP_CODE")

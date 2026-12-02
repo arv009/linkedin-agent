@@ -1,8 +1,61 @@
-[theme]
-primaryColor = "#050D31"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F3F4F7"
-textColor = "#0B1533"
+# Arvin Marketing Pro brand theme: navy + gold, Poppins.
+[server]
+enableStaticServing = true
+
+[client]
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#2149C9"
+backgroundColor = "#F5F6FA"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0B1533"
+linkColor = "#2149C9"
+borderColor = "#E3E6EE"
+showWidgetBorder = true
+baseRadius = "10px"
+buttonRadius = "10px"
+font = "Poppins, sans-serif"
+headingFont = "Poppins, sans-serif"
+headingFontWeights = [700, 700, 600, 600, 600, 600]
+baseFontSize = 15
+metricValueFontWeight = 700
+dataframeHeaderBackgroundColor = "#F0F2F8"
+chartCategoricalColors = ["#2149C9", "#F1C21B", "#050D31", "#16A085", "#E67E22", "#8E44AD", "#C0392B"]
+chartSequentialColors = ["#EAF0FF", "#C9D7FB", "#A3BAF5", "#7B9BEE", "#557DE3", "#2149C9", "#1A3AA3", "#132B7C", "#0C1D56", "#050D31"]
+
+[[theme.fontFaces]]
+family = "Poppins"
+url = "app/static/fonts/Poppins-Regular.ttf"
+weight = 400
+
+[[theme.fontFaces]]
+family = "Poppins"
+url = "app/static/fonts/Poppins-Medium.ttf"
+weight = 500
+
+[[theme.fontFaces]]
+family = "Poppins"
+url = "app/static/fonts/Poppins-Bold.ttf"
+weight = 600
+
+[[theme.fontFaces]]
+family = "Poppins"
+url = "app/static/fonts/Poppins-Bold.ttf"
+weight = 700
+
+[[theme.fontFaces]]
+family = "Poppins"
+url = "app/static/fonts/Poppins-ExtraBold.ttf"
+weight = 800
+
+[theme.sidebar]
+backgroundColor = "#050D31"
+secondaryBackgroundColor = "#111C4A"
+textColor = "#E8ECF7"
+primaryColor = "#F1C21B"
+borderColor = "#1D2A5E"
