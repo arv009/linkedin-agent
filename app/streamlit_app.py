@@ -121,7 +121,8 @@ pages = {
         st.Page("views/ai_marketing.py", title="AI Marketing", icon=":material/auto_awesome:"),
         st.Page("views/data.py", title="Data & ML", icon=":material/query_stats:"),
     ],
-    "Settings": [st.Page("views/connections.py", title="Connections", icon=":material/hub:"),
+    "Settings": [st.Page("views/brand_kit.py", title="Brand Kit", icon=":material/palette:"),
+                 st.Page("views/connections.py", title="Connections", icon=":material/hub:"),
                  st.Page("views/account.py", title="Account", icon=":material/person:")]
     + ([st.Page("views/team.py", title="Team", icon=":material/group:")] if fresh["role"] == "admin" else []),
 }

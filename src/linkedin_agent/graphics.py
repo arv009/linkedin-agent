@@ -110,6 +110,22 @@ def _draw_lines(d, lines, font, size, x, y, fill, spacing=1.05, align="left", wi
 
 # ---------- brand pieces ----------
 
+def _background(img: Image.Image, brand: dict) -> None:
+    """Optional background template (the person's own branded backdrop), cropped to fill the square."""
+    path = brand.get("background_path")
+    if not path or not Path(path).is_file():
+        return
+    try:
+        bg = Image.open(path).convert("RGB")
+    except OSError:
+        return
+    w, h = img.size
+    scale = max(w / bg.width, h / bg.height)
+    bg = bg.resize((int(bg.width * scale + 0.5), int(bg.height * scale + 0.5)))
+    left, top = (bg.width - w) // 2, (bg.height - h) // 2
+    img.paste(bg.crop((left, top, left + w, top + h)))
+
+
 def _logo(img: Image.Image, brand: dict, cx: int | None, x: int, y: int, scale: float = 1.0) -> None:
     """Brand logo at (x, y), or centered on cx. Uses assets/logo.png when it exists."""
     d = ImageDraw.Draw(img)
@@ -121,22 +137,26 @@ def _logo(img: Image.Image, brand: dict, cx: int | None, x: int, y: int, scale: 
         img.paste(logo, (lx, y), logo)
         return
     c = brand["colors"]
-    top, bottom = (brand.get("logo_text") or [brand["name"].upper(), ""])[:2]
+    top, bottom = (list(brand.get("logo_text") or []) + [brand["name"].upper(), ""])[:2]
     f = _font(brand, "heavy", int(30 * scale))
-    tw = max(d.textlength(top, font=f), d.textlength(bottom, font=f))
-    icon_w = int(44 * scale)
+    sf = _font(brand, "medium", int(18 * scale))
+    tw = max(d.textlength(top, font=f), d.textlength(bottom, font=sf) if bottom else 0)
+    cursor = brand.get("logo_icon") == "cursor"  # the Arvin Marketing Pro mark; other brands get text only
+    icon_w = int(44 * scale) if cursor else 0
     total = icon_w + tw
     lx = int(cx - total / 2) if cx is not None else x
-    # cursor-arrow icon with small sparks, like the brand mark
-    s = scale
-    ax, ay = lx + 6 * s, y + 18 * s
-    d.polygon([(ax, ay), (ax + 30 * s, ay + 12 * s), (ax + 17 * s, ay + 17 * s), (ax + 25 * s, ay + 34 * s),
-               (ax + 18 * s, ay + 37 * s), (ax + 10 * s, ay + 20 * s), (ax + 2 * s, ay + 30 * s)],
-              fill=c["text_on_primary"])
-    for dx, dy, ex, ey in [(-2, -6, -2, -14), (6, -6, 10, -13), (-8, 0, -15, -3)]:
-        d.line([(ax + dx * s, ay + dy * s), (ax + ex * s, ay + ey * s)], fill=c["text_on_primary"], width=max(2, int(3 * s)))
+    if cursor:
+        s = scale
+        ax, ay = lx + 6 * s, y + 18 * s
+        d.polygon([(ax, ay), (ax + 30 * s, ay + 12 * s), (ax + 17 * s, ay + 17 * s), (ax + 25 * s, ay + 34 * s),
+                   (ax + 18 * s, ay + 37 * s), (ax + 10 * s, ay + 20 * s), (ax + 2 * s, ay + 30 * s)],
+                  fill=c["text_on_primary"])
+        for dx, dy, ex, ey in [(-2, -6, -2, -14), (6, -6, 10, -13), (-8, 0, -15, -3)]:
+            d.line([(ax + dx * s, ay + dy * s), (ax + ex * s, ay + ey * s)], fill=c["text_on_primary"],
+                   width=max(2, int(3 * s)))
     d.text((lx + icon_w, y), top, font=f, fill=c["text_on_primary"])
-    d.text((lx + icon_w, y + int(30 * s)), bottom, font=f, fill=c["text_on_primary"])
+    if bottom:
+        d.text((lx + icon_w, y + int(36 * scale)), bottom, font=sf, fill=c["text_on_primary"])
 
 
 def _footer(img: Image.Image, brand: dict) -> None:
@@ -443,21 +463,22 @@ _RENDER = {"cover": _cover, "list": _list, "question": _question, "card": _card,
 def make_post_graphic(headline: str, subtext: str = "", platform: str = "linkedin", style: str | None = None,
                       filename: str | None = None, layout: str | None = None, label: str = "",
                       items: list[str] | None = None, page: str = "01", highlight: str = "",
-                      out_dir: Path | None = None) -> Path:
+                      out_dir: Path | None = None, brand: dict | None = None) -> Path:
     """Render a post image in one of the brand layouts and return its path (in data/exports/).
     `highlight`: words of the headline to draw in the highlight color (gold; white on the gold cover headline)."""
-    brand = load_brand()
+    brand = brand or load_brand()
     layout = layout or _OLD_STYLES.get(style or "", None) or ("list" if items else "question")
     if layout not in _RENDER:
         raise ValueError(f"layout must be one of {LAYOUTS}")
     img = Image.new("RGB", SIZES.get(platform, SIZE), brand["colors"]["primary"])
+    _background(img, brand)
     _RENDER[layout](img, brand, headline=headline, subtext=subtext, label=label, items=items, page=page,
                     highlight=highlight)
     out_dir = Path(out_dir or EXPORT_DIR)
     out_dir.mkdir(parents=True, exist_ok=True)
     if not filename:
         slug = re.sub(r"[^a-z0-9]+", "-", headline.lower()).strip("-")[:40]
-        filename = f"{datetime.now():%Y%m%d-%H%M%S}-{layout}-{slug}.png"
+        filename = f"{datetime.now():%Y%m%d-%H%M%S-%f}-{layout}-{slug}.png"
     out = out_dir / filename
     img.save(out)
     return out
@@ -495,12 +516,13 @@ def clean_slides(slides: list[dict]) -> list[dict]:
     return out
 
 
-def make_carousel(slides: list[dict], platform: str = "linkedin", out_dir: Path | None = None) -> list[Path]:
+def make_carousel(slides: list[dict], platform: str = "linkedin", out_dir: Path | None = None,
+                  brand: dict | None = None) -> list[Path]:
     """Render every slide (pages 01, 02, ...) and return the image paths in order."""
     slides = clean_slides(slides)
-    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
     return [make_post_graphic(platform=platform, page=f"{i:02d}", filename=f"{stamp}-carousel-{i:02d}.png",
-                              out_dir=out_dir, **s)
+                              out_dir=out_dir, brand=brand, **s)
             for i, s in enumerate(slides, start=1)]
 
 

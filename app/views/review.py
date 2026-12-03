@@ -8,7 +8,7 @@ import streamlit as st
 import ui
 from ui import flash, pct, show_flash, uid, user
 
-from linkedin_agent import buffer_api, canva, graphics, image_host, review_queue, vault
+from linkedin_agent import brand, buffer_api, canva, graphics, image_host, review_queue, vault
 from linkedin_agent.timeutil import now_local
 
 ui.header("Review Queue", "Every post waits here for you. Edit it, check how it looks in the feed, approve it, "
@@ -18,7 +18,7 @@ show_flash()
 counts = review_queue.counts(uid())
 has_buffer = buffer_api.configured(uid())
 has_canva = vault.connected(uid(), "canva")
-BRAND = graphics.load_brand()
+BRAND = brand.kit(uid())  # this person's brand kit
 SUBTITLE = BRAND.get("name", "")
 LIMIT = 3000
 

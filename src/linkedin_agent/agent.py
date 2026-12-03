@@ -12,7 +12,7 @@ import os
 import anthropic
 import pandas as pd
 
-from . import dataset, db, graphics, review_queue, training, vault
+from . import brand, dataset, db, graphics, review_queue, training, vault
 from .features import TARGET, build_features
 from .timeutil import now_local, tz_name
 
@@ -26,7 +26,8 @@ SYSTEM_PROMPT = """You are a LinkedIn marketing agent for the person using this 
 
 How to write a post:
 1. Call content_insights (and top_posts if useful) to see what has worked for this account, and \
-brand_guidelines for the voice.
+brand_guidelines for the voice, audience and visual style. Follow their brand guidelines and voice closely, and \
+prefer their preferred_layouts when planning graphics.
 2. Write 3 clearly different variants. LinkedIn style: a strong first line (the hook shows before "see more"), \
 short paragraphs, practical value, a question or call to action at the end, 3-5 relevant hashtags at most.
 3. Call score_drafts with all variants (media_type "image" if it gets a graphic, "carousel" for carousels), then \
@@ -89,7 +90,8 @@ TOOLS = [
     {"name": "best_posting_times", "description": "Best weekday/hour slots for a post, predicted by the model.",
      "input_schema": {"type": "object", "properties": {"text": {"type": "string"},
                                                        "media_type": {"type": "string"}}, "required": ["text"]}},
-    {"name": "brand_guidelines", "description": "Brand name, voice, colors and graphic layouts.",
+    {"name": "brand_guidelines", "description": "This person's brand kit: name, voice, audience, colors, visual "
+     "style notes, preferred layouts, the graphic layouts available, and their uploaded brand guidelines.",
      "input_schema": {"type": "object", "properties": {}}},
     {"name": "submit_post_draft", "description": "Put a post in the Review Queue for the person to approve.",
      "input_schema": {"type": "object", "properties": {
@@ -168,8 +170,8 @@ class LinkedInAgent:
             slots = training.best_times(uid, args["text"], args.get("media_type") or "none")
             return slots.round(4).to_json(orient="records")
         if name == "brand_guidelines":
-            b = graphics.load_brand()
-            return json.dumps({k: b.get(k) for k in ("name", "handle", "website", "voice", "tagline", "layouts")})
+            u = db.one("SELECT name FROM users WHERE id = ?", (uid,))
+            return json.dumps(brand.for_agent(uid, (u or {}).get("name") or "My Brand"), ensure_ascii=False)
         if name == "submit_post_draft":
             spec = args.get("graphic") or None
             if spec and graphics.is_carousel(spec):

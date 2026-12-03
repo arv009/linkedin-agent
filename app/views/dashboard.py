@@ -7,7 +7,7 @@ import streamlit as st
 import ui
 from ui import flash, pct, show_flash, uid, user
 
-from linkedin_agent import buffer_api, dataset, review_queue
+from linkedin_agent import brand, buffer_api, dataset, review_queue
 from linkedin_agent.features import DAYS, TARGET, build_features
 
 first_name = user()["name"].split()[0]
@@ -23,6 +23,7 @@ has_buffer = buffer_api.configured(uid())
 
 # ---------- getting started (until everything is done) ----------
 setup = [
+    {"title": "Set up your brand kit", "sub": "Logo, colors, fonts", "done": brand.is_set_up(uid())},
     {"title": "Upload your LinkedIn data", "sub": "Data & ML → Upload", "done": not sample},
     {"title": "Connect Buffer", "sub": "Connections → Buffer", "done": has_buffer},
     {"title": "Create your first post", "sub": "AI Marketing", "done": sum(q.values()) > 0},
@@ -32,16 +33,17 @@ if not all(s["done"] for s in setup) and not st.session_state.get("hide_setup"):
     with ui.card("setup"):
         top = st.columns([5, 1])
         with top[0]:
-            ui.card_title("Get set up", "Four steps to your first scheduled post.")
+            ui.card_title("Get set up", "Five steps to your first scheduled post.")
         if top[1].button("Hide", type="tertiary", key="hide_setup_btn"):
             st.session_state.hide_setup = True
             st.rerun()
         ui.steps(setup)
-        links = st.columns(4)
-        links[0].page_link("views/data.py", label="Upload data", icon=":material/upload:")
-        links[1].page_link("views/connections.py", label="Connect Buffer", icon=":material/link:")
-        links[2].page_link("views/ai_marketing.py", label="Write with AI", icon=":material/auto_awesome:")
-        links[3].page_link("views/review.py", label="Open queue", icon=":material/fact_check:")
+        links = st.columns(5)
+        links[0].page_link("views/brand_kit.py", label="Brand kit", icon=":material/palette:")
+        links[1].page_link("views/data.py", label="Upload data", icon=":material/upload:")
+        links[2].page_link("views/connections.py", label="Connect Buffer", icon=":material/link:")
+        links[3].page_link("views/ai_marketing.py", label="Write with AI", icon=":material/auto_awesome:")
+        links[4].page_link("views/review.py", label="Open queue", icon=":material/fact_check:")
 
 if sample:
     st.info("These charts use **example data** until you upload your own LinkedIn results.", icon=":material/info:")

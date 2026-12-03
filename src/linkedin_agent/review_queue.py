@@ -8,7 +8,7 @@ The AI can add drafts and revise rejected ones; only the app's buttons approve, 
 import json
 from pathlib import Path
 
-from . import buffer_api, db, graphics, image_host
+from . import brand, buffer_api, db, graphics, image_host
 from .timeutil import parse_local
 
 STATUSES = ["pending", "approved", "scheduled", "rejected", "failed"]
@@ -116,13 +116,14 @@ def make_graphic(uid: int, draft_id: int) -> Path:
     if not spec:
         raise QueueError("This draft has no graphic plan.")
     out = exports_dir(uid)
+    kit = brand.kit(uid)  # this person's colors, fonts, logo and background
     if graphics.is_carousel(spec):
-        paths = graphics.make_carousel(spec.get("slides", []), out_dir=out)
+        paths = graphics.make_carousel(spec.get("slides", []), out_dir=out, brand=kit)
         _update(uid, draft_id, image_path=str(paths[0]), slide_paths=json.dumps([str(p) for p in paths]),
                 image_url=None, canva_design_id=None, canva_edit_url=None)
         return paths[0]
     keys = ("headline", "subtext", "label", "items", "highlight")
-    path = graphics.make_post_graphic(layout=spec.get("layout"), out_dir=out,
+    path = graphics.make_post_graphic(layout=spec.get("layout"), out_dir=out, brand=kit,
                                       **{k: spec[k] for k in keys if spec.get(k)})
     _update(uid, draft_id, image_path=str(path), slide_paths=None, image_url=None,
             canva_design_id=None, canva_edit_url=None)

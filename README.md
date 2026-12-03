@@ -32,6 +32,7 @@ The first account you create becomes the **admin**.
 | **Review Queue** | Drafts from the AI or written by you. Edit the caption, create/adjust the on-brand graphic (or carousel), polish it in Canva and bring it back, approve, then schedule to LinkedIn through Buffer (a time you choose or the next queue slot). Reject with a note the AI reads. |
 | **AI Marketing** | Chat with the LinkedIn agent (Claude). Quick actions: write a post, carousel, post ideas, weekly plan, "what works?". It reads your insights, scores 3 variants with your model, picks the best time and puts the winner in the Review Queue. It can read your Google Drive docs. It can't approve or post. |
 | **Data & ML** | Upload LinkedIn analytics exports (.xlsx, imported automatically, including followers and audience) or any CSV/Excel of posts (you match the columns). Import from Google Drive or pull from Buffer. Browse/download/delete your data, charts and correlations, then train and compare models (linear, random forest, gradient boosting), see feature importance, and predict a post's engagement and best times. |
+| **Brand Kit** | Each person's own brand: name, tagline, voice, audience, colors (or picked automatically from their logo and designs), headline and body fonts (.ttf/.otf), logos for dark and light backgrounds, an optional background template, up to 8 sample designs and a brand guidelines file (PDF, Word, text). Every graphic uses it, and the AI writes in that voice and follows the guidelines. "Analyse my brand" lets Claude read the samples and guidelines and suggest the kit. |
 | **Connections** | Each person connects **Buffer** (API key), **Canva** and **Google Drive** (sign-in buttons). Stored encrypted. |
 
 Until someone has 30 real posts, the model also uses the bundled LinkedIn sample data, and the AI is told so.
@@ -71,7 +72,8 @@ src/linkedin_agent/
   agent.py                 the Claude tool-use loop (tools scoped to the signed-in user)
   review_queue.py          drafts, graphics, scheduling
   buffer_api.py, canva.py, drive.py, oauth.py, image_host.py   integrations
-  graphics.py              on-brand images and carousels (brand.json, assets/fonts)
+  brand.py                 each person's brand kit (colors, fonts, logos, guidelines, AI analysis)
+  graphics.py              on-brand images and carousels in each person's brand (brand.json = example kit)
 data/sample/linkedin_sample.csv   synthetic LinkedIn posts (example data only)
 data/users/<id>/         each person's uploads, model and graphics
 ```

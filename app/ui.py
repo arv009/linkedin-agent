@@ -304,16 +304,19 @@ def steps(items: list[dict]) -> None:
 def _thumb(path: str, mtime: float, width: int = 560) -> str:
     from PIL import Image
 
-    im = Image.open(path).convert("RGB")
+    im = Image.open(path)
     im.thumbnail((width, width * 2))
     buf = io.BytesIO()
-    im.save(buf, "JPEG", quality=85)
-    return base64.b64encode(buf.getvalue()).decode()
+    if im.mode in ("RGBA", "LA", "P"):  # keep transparency (logos)
+        im.convert("RGBA").save(buf, "PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    im.convert("RGB").save(buf, "JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
 def thumb_src(path: str) -> str | None:
     p = Path(path)
-    return f"data:image/jpeg;base64,{_thumb(str(p), p.stat().st_mtime)}" if p.exists() else None
+    return _thumb(str(p), p.stat().st_mtime) if p.exists() else None
 
 
 HOOK_CHARS = 210  # roughly what LinkedIn shows before "…see more" on desktop
