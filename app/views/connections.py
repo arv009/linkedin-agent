@@ -98,6 +98,12 @@ for col, provider in ((right, "canva"), (left, "google_drive")):
             if st.session_state.get(f"auth_{provider}"):
                 st.link_button("Continue to sign in ↗", st.session_state.pop(f"auth_{provider}"))
                 st.caption("Opens in a new tab. Come back here when you're done.")
+        if is_admin() and not missing:
+            with st.expander("Admin: redirect URL"):
+                st.caption(f"Add this exact address to the {p['name']} settings "
+                           + ("(Your integrations → Authentication)." if provider == "canva"
+                              else "(OAuth client → Authorized redirect URIs)."))
+                st.code(redirect, language=None)
 
 # ---------- App-wide ----------
 st.html("<div style='height:.6rem'></div>")

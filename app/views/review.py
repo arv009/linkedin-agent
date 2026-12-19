@@ -8,7 +8,7 @@ import streamlit as st
 import ui
 from ui import flash, pct, show_flash, uid, user
 
-from linkedin_agent import brand, buffer_api, canva, graphics, image_host, review_queue, vault
+from linkedin_agent import brand, buffer_api, canva, graphics, image_host, review_queue, templates, vault
 from linkedin_agent.timeutil import now_local
 
 ui.header("Review Queue", "Every post waits here for you. Edit it, check how it looks in the feed, approve it, "
@@ -73,22 +73,30 @@ def graphic_editor(d):
             raw = st.text_area("Slides (JSON)", json.dumps(spec.get("slides", []), indent=2), height=220,
                                key=f"{key}_slides")
             try:
-                new = {**spec, "slides": graphics.clean_slides(json.loads(raw))}
+                new = {**spec, "slides": graphics.clean_slides(json.loads(raw), BRAND)}
             except (ValueError, json.JSONDecodeError) as e:
                 st.error(str(e))
         else:
-            layout = st.selectbox("Layout", graphics.LAYOUTS, key=f"{key}_layout",
-                                  index=graphics.LAYOUTS.index(spec["layout"]) if spec.get("layout") in graphics.LAYOUTS else 0,
-                                  help=BRAND.get("layouts", {}).get(spec.get("layout", ""), None))
+            options = graphics.all_layouts(BRAND)
+            layout = st.selectbox("Layout", options, key=f"{key}_layout",
+                                  index=options.index(spec["layout"]) if spec.get("layout") in options else 0,
+                                  format_func=lambda x: graphics.layout_label(BRAND, x),
+                                  help="★ = layouts learned from your own designs (Brand Kit → Designs).")
+            mine = graphics.my_layouts(BRAND).get(layout)
+            used = templates.fields(mine) if mine else ["headline", "label", "subtext"] + (
+                ["items"] if layout == "list" else [])
             headline = st.text_input("Headline", spec.get("headline", ""), key=f"{key}_head")
             c = st.columns(2)
             highlight = c[0].text_input("Highlight words", spec.get("highlight", ""), key=f"{key}_hl")
-            label = c[1].text_input("Label / big number", spec.get("label", ""), key=f"{key}_label")
-            subtext = st.text_input("Subtext", spec.get("subtext", ""), key=f"{key}_sub")
+            label = c[1].text_input("Label" if mine else "Label / big number", spec.get("label", ""),
+                                    key=f"{key}_label") if "label" in used else ""
+            subtext = st.text_area("Body text" if mine else "Subtext", spec.get("subtext", ""), height=80,
+                                   key=f"{key}_sub") if "subtext" in used else ""
+            cta = st.text_input("Button text", spec.get("cta", ""), key=f"{key}_cta") if "cta" in used else ""
             items = st.text_area("List rows (one per line)", "\n".join(spec.get("items") or []), height=100,
-                                 key=f"{key}_items") if layout == "list" else ""
+                                 key=f"{key}_items") if "items" in used else ""
             new = {k: v for k, v in {"layout": layout, "headline": headline, "highlight": highlight, "label": label,
-                                     "subtext": subtext,
+                                     "subtext": subtext, "cta": cta,
                                      "items": [i for i in items.split("\n") if i.strip()]}.items() if v}
         b = st.columns(2)
         if b[0].button("Create graphic" if not d["image_path"] else "Update graphic", key=f"{key}_make",
@@ -146,7 +154,8 @@ def new_draft():
     with st.popover("Write a post", icon=":material/edit_square:", width="stretch"):
         with st.form("new_draft", clear_on_submit=True, border=False):
             text = st.text_area("Your LinkedIn post", height=200, placeholder="Start with a strong first line…")
-            layout = st.selectbox("Graphic", ["Text only"] + graphics.LAYOUTS)
+            layout = st.selectbox("Graphic", ["Text only"] + graphics.all_layouts(BRAND),
+                                  format_func=lambda x: x if x == "Text only" else graphics.layout_label(BRAND, x))
             headline = st.text_input("Graphic headline", placeholder="Uses your first line if empty")
             if st.form_submit_button("Add to queue", type="primary", width="stretch") and text.strip():
                 spec = None

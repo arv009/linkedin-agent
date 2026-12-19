@@ -27,7 +27,8 @@ SYSTEM_PROMPT = """You are a LinkedIn marketing agent for the person using this 
 How to write a post:
 1. Call content_insights (and top_posts if useful) to see what has worked for this account, and \
 brand_guidelines for the voice, audience and visual style. Follow their brand guidelines and voice closely, and \
-prefer their preferred_layouts when planning graphics.
+prefer their own designs: if brand_guidelines lists my_layouts, use those layouts (layout "my:...") and fill \
+the fields each one lists; otherwise prefer their preferred_layouts.
 2. Write 3 clearly different variants. LinkedIn style: a strong first line (the hook shows before "see more"), \
 short paragraphs, practical value, a question or call to action at the end, 3-5 relevant hashtags at most.
 3. Call score_drafts with all variants (media_type "image" if it gets a graphic, "carousel" for carousels), then \
@@ -54,16 +55,18 @@ GRAPHIC_SCHEMA = {
     "type": "object",
     "description": "Graphic plan. Omit for a text-only post.",
     "properties": {
-        "layout": {"type": "string", "enum": graphics.LAYOUTS + ["carousel"]},
+        "layout": {"type": "string", "description": "One of " + ", ".join(graphics.LAYOUTS) + ", carousel, or a "
+                   "layout learned from the person's designs (\"my:...\" from brand_guidelines.my_layouts)."},
         "headline": {"type": "string", "description": "Short headline on the image (max ~10 words)."},
         "highlight": {"type": "string", "description": "Words of the headline to show in the accent color."},
         "subtext": {"type": "string", "description": "card: body text; stat: small spaced word."},
         "label": {"type": "string", "description": "list: tag; stat: the big number; quote: author; tip: title."},
         "items": {"type": "array", "items": {"type": "string"}, "description": "list layout: 3-5 short rows."},
+        "cta": {"type": "string", "description": "my: layouts with a cta field: button text (2-4 words)."},
         "title": {"type": "string", "description": "carousel: document title."},
         "slides": {"type": "array", "description": "carousel only: 3-10 slides, each a single-image plan.",
                    "items": {"type": "object", "properties": {
-                       "layout": {"type": "string", "enum": graphics.LAYOUTS}, "headline": {"type": "string"},
+                       "layout": {"type": "string"}, "headline": {"type": "string"}, "cta": {"type": "string"},
                        "highlight": {"type": "string"}, "subtext": {"type": "string"}, "label": {"type": "string"},
                        "items": {"type": "array", "items": {"type": "string"}}},
                        "required": ["layout", "headline"]}},
@@ -174,10 +177,11 @@ class LinkedInAgent:
             return json.dumps(brand.for_agent(uid, (u or {}).get("name") or "My Brand"), ensure_ascii=False)
         if name == "submit_post_draft":
             spec = args.get("graphic") or None
+            kit = brand.kit(uid)
             if spec and graphics.is_carousel(spec):
-                spec["slides"] = graphics.clean_slides(spec.get("slides", []))
-            elif spec and spec.get("layout") not in graphics.LAYOUTS:
-                raise ValueError(f"layout must be one of {graphics.LAYOUTS + ['carousel']}")
+                spec["slides"] = graphics.clean_slides(spec.get("slides", []), kit)
+            elif spec and spec.get("layout") not in graphics.all_layouts(kit):
+                raise ValueError(f"layout must be one of {graphics.all_layouts(kit) + ['carousel']}")
             did = review_queue.add(uid, args["text"], spec, args.get("suggested_time"),
                                    args.get("predicted_engagement"), args.get("agent_notes"))
             return json.dumps({"draft_id": did, "status": "pending", "where": "Review Queue"})

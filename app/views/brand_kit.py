@@ -4,7 +4,7 @@ import streamlit as st
 import ui
 from ui import flash, show_flash, uid, user
 
-from linkedin_agent import agent, brand, graphics
+from linkedin_agent import agent, brand, graphics, templates
 
 ui.header("Brand Kit", "Your logo, colors, fonts and style. Every graphic is made with it, and the AI writes in "
           "your voice and follows your brand guidelines.", eyebrow="Settings")
@@ -41,7 +41,10 @@ left, right = st.columns([1.35, 1], gap="large")
 # ---------- live preview ----------
 with right:
     with ui.card("preview"):
-        ui.card_title("Live preview", "How your graphics look with this kit")
+        offer = st.session_state.get("color_offer")
+        shown = {**kit, "colors": {**kit["colors"], **offer["colors"]}} if offer else kit
+        ui.card_title("Live preview", "With the suggested colors. Apply them to keep this look." if offer
+                      else "How your graphics look with this kit")
         out = brand._dir(uid()) / "preview"
         samples = [("list", {"headline": "3 ways to grow on LinkedIn", "label": "TIPS",
                              "items": ["Post at your best time", "Lead with a hook", "End with a question"],
@@ -50,15 +53,22 @@ with right:
                    ("stat", {"headline": "This month we reached", "label": "5K", "subtext": "FOLLOWERS"}),
                    ("tip", {"headline": "Write the first line like a headline: it's all people see before "
                                         "'see more'.", "label": "Step 1"})]
+        DEMO = {"headline": "3 ways to grow on LinkedIn", "highlight": "grow", "label": "TIPS",
+                "subtext": "Post when your audience is online, open with a hook and end with a question.",
+                "cta": "Book a call", "items": ["Post at your best time", "Lead with a hook", "End with a question"]}
+        learned = list(graphics.my_layouts(shown))[:4]
+        if learned:
+            samples = [(lid, DEMO) for lid in learned] + samples[:max(0, 4 - len(learned))]
         cols = st.columns(2)
         for i, (layout, kw) in enumerate(samples):
             try:
-                p = graphics.make_post_graphic(layout=layout, out_dir=out, filename=f"preview-{layout}.png",
-                                               brand=kit, **kw)
+                p = graphics.make_post_graphic(layout=layout, out_dir=out,
+                                               filename=f"preview-{layout.replace(':', '-')}.png",
+                                               brand=shown, **kw)
                 cols[i % 2].image(str(p), width="stretch")
             except Exception as e:  # noqa: BLE001 - a bad font or image shouldn't break the page
                 cols[i % 2].error(f"{layout}: {e}")
-        c = kit["colors"]
+        c = shown["colors"]
         warn = []
         if brand.contrast(c["primary"], c["text_on_primary"]) < 3:
             warn.append("text on the background is hard to read")
@@ -73,7 +83,115 @@ with right:
                 icon=":material/palette:")
 
 # ---------- editing ----------
+def offer_colors() -> None:
+    """After new sample designs, suggest colors that match them (shown in the preview until applied or dismissed)."""
+    offer = brand.suggest_from_files(uid())
+    if offer and any(kit["colors"].get(k) != v for k, v in offer["colors"].items()):
+        st.session_state.color_offer = offer
+    else:
+        st.session_state.pop("color_offer", None)
+
+
+def color_offer_box() -> None:
+    offer = st.session_state.get("color_offer")
+    if not offer:
+        return
+    with ui.card("offer"):
+        style = ("a light background with dark text" if offer["style"] == "light"
+                 else "a dark background with light text")
+        ui.card_title("Match your colors to your designs?",
+                      f"Your sample designs use {style}. The live preview shows how your graphics would look.")
+        swatches = "".join(
+            f"<div style='text-align:center;font-size:.72rem;color:#64748B;width:86px'>"
+            f"<div style='height:38px;border-radius:9px;background:{offer['colors'][k]};border:1px solid #D9DEE8;"
+            f"margin-bottom:4px'></div>{label.split(' (')[0]}<br><code>{offer['colors'][k]}</code></div>"
+            for k, label in brand.COLOR_LABELS.items())
+        st.html(f"<div style='display:flex;flex-wrap:wrap;gap:10px;margin:2px 0 6px'>{swatches}</div>")
+        b = st.columns([1.3, 1, 1.4])
+        if b[0].button("Use these colors", type="primary", icon=":material/check:", key="offer_yes"):
+            brand.save(uid(), colors={**kit["colors"], **offer["colors"]})
+            st.session_state.palette = offer["palette"]
+            st.session_state.pop("color_offer")
+            flash("Colors updated to match your designs. Fine-tune them under Logo & colors.")
+            st.rerun()
+        if b[1].button("Keep mine", type="tertiary", key="offer_no"):
+            st.session_state.pop("color_offer")
+            st.rerun()
+
+
+def learned_layouts_card() -> None:
+    ui.card_title("Layouts learned from your designs",
+                  "The AI studies each sample design: its background, shapes, where the headline, text, list, "
+                  "button and logo go, and its fonts and sizes. New graphics are then made in your own layouts "
+                  "with new words. Photos and icons from your designs are reused.")
+    ready = agent.configured()
+    todo = templates.unstudied(uid())
+    learned = templates.list_(uid())
+    label = ("All your designs are learned" if learned and not todo
+             else f"Study {len(todo)} new design{'s' if len(todo) != 1 else ''}" if learned
+             else f"Study my designs ({len(todo)})")
+    if st.button(label, type="primary", icon=":material/auto_awesome:", disabled=not (ready and todo),
+                 help=None if ready and todo else ("Needs a Claude API key (ask your admin)" if not ready
+                                                   else "Upload sample designs first" if not brand.references(uid())
+                                                   else "All your designs are learned")):
+        bar = st.progress(0.0, text="Studying your designs…")
+        errs = []
+        for i, p in enumerate(todo):
+            bar.progress(i / len(todo), text=f"Studying design {i + 1} of {len(todo)}… (about 30 seconds each)")
+            try:
+                templates.study(uid(), p, kit)
+            except templates.TemplateError as e:
+                errs.append(f"{p.name}: {e}")
+            except Exception as e:  # noqa: BLE001 - API errors shown to the user
+                errs.append(f"{p.name}: couldn't study it right now ({e})")
+                break
+        bar.empty()
+        done = len(todo) - len(errs)
+        flash((f"Learned {done} layout(s). They're in the preview and the Review Queue (marked ★)." if done else "")
+              + (" " + " ".join(errs) if errs else ""), "warning" if errs else "success")
+        st.rerun()
+    if not ready:
+        st.caption("Needs a Claude API key in the app settings. Each design takes about 30 seconds to learn.")
+    if not learned:
+        return
+    st.caption("Left: your design. Right: the learned layout drawn with your design's own words, to check the match. "
+               "If one is off, study it again or remove it.")
+    refs = {p.name: p for p in brand.references(uid())}
+    for t in learned:
+        with st.container(border=True):
+            c = st.columns(2)
+            if t.get("source") in refs:
+                c[0].image(str(refs[t["source"]]), width="stretch")
+            else:
+                c[0].caption("(sample removed)")
+            try:
+                c[1].image(graphics.render_template(t, {}, shown, templates._dir(uid()), original_text=True),
+                           width="stretch")
+            except Exception as e:  # noqa: BLE001 - a broken template shouldn't break the page
+                c[1].error(str(e))
+            row = st.columns([2.2, 1, 1], vertical_alignment="bottom")
+            name = row[0].text_input("Name", t["name"], key=f"tname_{t['id']}")
+            if name != t["name"]:
+                templates.rename(uid(), t["id"], name)
+            if row[1].button("Study again", key=f"tre_{t['id']}", icon=":material/refresh:",
+                             disabled=not (ready and t.get("source") in refs)):
+                with st.spinner("Studying it again…"):
+                    try:
+                        templates.study(uid(), refs[t["source"]], kit)
+                        flash("Layout updated.")
+                    except Exception as e:  # noqa: BLE001
+                        flash(f"Couldn't study it again: {e}", "error")
+                st.rerun()
+            if row[2].button("Remove", key=f"trm_{t['id']}", type="tertiary", icon=":material/delete:"):
+                templates.remove(uid(), t["id"])
+                st.rerun()
+            if t.get("description"):
+                st.caption(f"Fields: {', '.join(templates.ROLE_HELP.get(f, f) for f in templates.fields(t)) or 'none'}"
+                           f" · {t['description']}")
+
+
 with left:
+    color_offer_box()
     # A remembered section picker (tabs would jump back to the first one after every save).
     SECTIONS = {"Basics": ":material/badge:", "Logo & colors": ":material/palette:",
                 "Fonts": ":material/font_download:", "Designs": ":material/collections:"}
@@ -129,12 +247,12 @@ with left:
                        if p] + brand.references(uid())
             if st.button("Pick colors from my logo and designs", icon=":material/colorize:",
                          disabled=not sources, help=None if sources else "Upload a logo or sample designs first"):
-                pal = brand.palette_from_images(sources)
-                sug = brand.suggest_colors(pal)
+                sug = brand.suggest_from_files(uid())
                 if sug:
-                    brand.save(uid(), colors={**kit["colors"], **sug})
-                    st.session_state.palette = pal
-                    flash("Colors picked from your files. Adjust them below if needed.")
+                    brand.save(uid(), colors={**kit["colors"], **sug["colors"]})
+                    st.session_state.palette = sug["palette"]
+                    st.session_state.pop("color_offer", None)
+                    flash(f"Colors picked from your files ({sug['style']} style). Adjust them below if needed.")
                     st.rerun()
             if st.session_state.get("palette"):
                 st.html("<div class='muted'>Found in your files:</div><div style='display:flex;gap:6px;margin:4px 0 10px'>"
@@ -153,6 +271,7 @@ with left:
                 if b[1].form_submit_button("Reset", type="tertiary"):
                     brand.save(uid(), colors=None)
                     st.session_state.pop("palette", None)
+                    st.session_state.pop("color_offer", None)
                     st.rerun()
 
     if section == "Fonts":
@@ -175,18 +294,24 @@ with left:
     if section == "Designs":
         with ui.card("refs"):
             ui.card_title("Sample designs", f"Upload up to {brand.MAX_REFERENCES} of your existing posts or brand "
-                                            "designs (PNG/JPG). Used to pick colors and to describe your style.")
+                                            "designs (PNG/JPG). After uploading, you'll be offered colors that match them, "
+                                            "and the AI reads them to describe your style.")
             files = st.file_uploader("Sample designs", type=brand.IMAGE_TYPES, accept_multiple_files=True,
                                      key=f"refs_{st.session_state.up_n}", label_visibility="collapsed")
             if files:
-                errs = []
+                added, err = 0, ""
                 for f in files:
                     try:
                         brand.add_reference(uid(), f.name, f.getvalue())
+                        added += 1
                     except brand.BrandError as e:
-                        errs.append(str(e))
+                        err = str(e)
+                        break
                 st.session_state.up_n += 1
-                flash(" ".join(errs) if errs else f"Added {len(files)} sample design(s).", "warning" if errs else "success")
+                if added:
+                    offer_colors()
+                msg = f"Added {added} sample design(s)." + (f" {err}" if err else "")
+                flash(msg, "warning" if err else "success")
                 st.rerun()
             refs = brand.references(uid())
             if refs:
@@ -196,7 +321,11 @@ with left:
                         st.image(str(p), width="stretch")
                         if st.button("Remove", key=f"rmref_{p.name}", type="tertiary"):
                             brand.remove_reference(uid(), p.name)
+                            if st.session_state.get("color_offer"):
+                                offer_colors()
                             st.rerun()
+        with ui.card("learned"):
+            learned_layouts_card()
         with ui.card("guide"):
             ui.card_title("Brand guidelines", "Your brand book or style guide (PDF, Word or text). The AI follows it "
                                               "when writing and planning graphics.")

@@ -51,7 +51,7 @@ LinkedIn Agent brings the whole workflow into one place: data, writing, design, 
 | **Review Queue** | Live LinkedIn preview, writing tips, graphic and carousel editor, Canva round trip, approve or reject with notes, schedule to Buffer. |
 | **AI Marketing** | Chat with the agent. Quick actions: write a post, carousel, post ideas, weekly plan, "what works for me?". Reads your Google Drive docs for context. It can't approve or post on its own. |
 | **Data & ML** | Import LinkedIn exports (posts, followers, audience), any CSV or Excel file with column matching, Google Drive or Buffer. Charts and correlations, model comparison (linear, random forest, gradient boosting), feature importance, engagement prediction for a draft and best times to post. |
-| **Brand Kit** | Name, tagline, voice, audience, colors (or picked automatically from your logo), heading and body fonts, logos for dark and light backgrounds, background template, up to 8 sample designs and a guidelines file. "Analyse my brand" lets the AI read your samples and guidelines and suggest a kit. |
+| **Brand Kit** | Name, tagline, voice, audience, colors (or picked automatically from your logo), heading and body fonts, logos for dark and light backgrounds, background template, up to 20 sample designs and a guidelines file. Uploading designs offers matching colors (light or dark style). **Study my designs** has the AI learn each sample's layout (background, shapes, text positions, fonts, list, button, logo; photos and icons are reused), so new graphics follow your own designs. "Analyse my brand" suggests voice, audience and style. |
 | **Connections** | Each person connects their own **Buffer**, **Canva** and **Google Drive**. |
 | **Team** | The first account is the admin. Add people, change roles, reset passwords, turn accounts off and gate sign-up with a team code. |
 
@@ -83,6 +83,7 @@ Open http://localhost:8501. The first account you create becomes the **admin**.
 | `CLOUDINARY_URL` | Public image links for Buffer. Text-only posts work without it. For carousels (sent as PDF), turn on *Allow delivery of PDF and ZIP files* in Cloudinary. |
 | `CANVA_CLIENT_ID`, `CANVA_CLIENT_SECRET` | One Canva integration for the app (canva.com/developers). Redirect URL = the app URL. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | One Google OAuth client with the Drive API enabled. Redirect URL = the app URL. |
+| `BRAND_STUDY_MODEL` | Model that learns layouts from sample designs (default Claude Opus 5.5, about $0.15 per design; set `claude-sonnet-5-5` or `claude-haiku-5-5` to spend less). |
 | `APP_URL`, `APP_TIMEZONE`, `SIGNUP_CODE` | Redirect URL for the Connect buttons, local time for scheduling, optional team sign-up code. |
 
 Each teammate then adds their own Buffer key and connects their own Canva and Google Drive.
@@ -115,6 +116,7 @@ src/linkedin_agent/
   agent.py                              the Claude tool-use loop (scoped to the signed-in user)
   review_queue.py                       drafts, graphics, scheduling
   brand.py, graphics.py                 each person's Brand Kit and the graphics made from it
+  templates.py                          layouts learned from each person's sample designs
   buffer_api.py, canva.py, drive.py, oauth.py, image_host.py   integrations
 deploy/                  VPS setup script, service, Nginx config, backup and update scripts
 data/sample/             synthetic LinkedIn posts (example data only)

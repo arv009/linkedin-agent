@@ -82,7 +82,11 @@ def handle_callback(params: dict) -> tuple[int, str]:
     provider, uid = entry["provider"], entry["user_id"]
     name = PROVIDERS[provider]["name"]
     if params.get("error"):
-        raise ConnectError(f"{name}: {params.get('error_description') or params['error']}")
+        msg = f"{name}: {params.get('error_description') or params['error']}"
+        if "redirect" in msg.lower():
+            msg += (f" This app sent {entry['redirect_uri']} . Add exactly that address (same http/https, "
+                    f"same ending /) to the {name} settings, and check the client ID belongs to that integration.")
+        raise ConnectError(msg)
     if not params.get("code"):
         raise ConnectError("No authorization code came back. Click Connect again.")
     if provider == "canva":

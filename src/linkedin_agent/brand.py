@@ -19,7 +19,7 @@ DEFAULT_FONTS = {"heavy": "Poppins-ExtraBold.ttf", "bold": "Poppins-Bold.ttf", "
 IMAGE_TYPES = ["png", "jpg", "jpeg", "webp"]
 FONT_TYPES = ["ttf", "otf"]
 GUIDE_TYPES = ["pdf", "txt", "md", "docx"]
-MAX_REFERENCES = 8
+MAX_REFERENCES = 20
 
 LAYOUT_NOTES = {
     "cover": "Carousel cover: huge accent-colored uppercase headline, page number, accent half-circle with an arrow. "
@@ -111,10 +111,15 @@ def palette_from_images(paths: list[Path], n: int = 6) -> list[str]:
         small = Image.new("RGB", (len(px), 1))
         small.putdata(px)
         q = small.quantize(colors=8, method=Image.Quantize.MEDIANCUT)
-        pal = q.getpalette()
-        for count, idx in q.getcolors():
-            c = tuple(pal[idx * 3: idx * 3 + 3])
-            counts[c] = counts.get(c, 0) + count
+        # Quantizing averages shades together (a bright blue comes out duller), so use the most common
+        # real color inside each group instead.
+        groups: dict[int, dict[tuple, int]] = {}
+        for i, c in zip(q.getdata(), px):
+            g = groups.setdefault(i, {})
+            g[c] = g.get(c, 0) + 1
+        for idx, g in groups.items():
+            c = max(g, key=g.get)
+            counts[c] = counts.get(c, 0) + sum(g.values())
     out: list[tuple] = []
     for c, _ in sorted(counts.items(), key=lambda kv: -kv[1]):
         if all(sum((a - b) ** 2 for a, b in zip(c, o)) > 2500 for o in out):
@@ -124,21 +129,92 @@ def palette_from_images(paths: list[Path], n: int = 6) -> list[str]:
     return ["#%02X%02X%02X" % c for c in out]
 
 
-def suggest_colors(palette: list[str]) -> dict:
-    """Pick background, accent and text colors from a palette."""
-    if not palette:
+def background_color(paths: list[Path]) -> str | None:
+    """The background color most sample designs share, read from the outer edge of each image."""
+    from PIL import Image
+
+    counts: dict[tuple, int] = {}
+    for p in paths:
+        try:
+            im = Image.open(p).convert("RGB")
+        except OSError:
+            continue
+        im.thumbnail((120, 120))
+        w, h = im.size
+        m = max(2, min(w, h) // 12)
+        px = im.load()
+        edge = [px[x, y] for x in range(w) for y in range(h) if x < m or y < m or x >= w - m or y >= h - m]
+        # Round to buckets so slightly different shades of one background count together.
+        for c in edge:
+            key = tuple(v // 16 for v in c)
+            counts[key] = counts.get(key, 0) + 1
+    if not counts:
+        return None
+    best = max(counts, key=counts.get)
+    # Average the real pixels in the winning bucket for an exact color.
+    total, acc = 0, [0, 0, 0]
+    for p in paths:
+        try:
+            im = Image.open(p).convert("RGB")
+        except OSError:
+            continue
+        im.thumbnail((120, 120))
+        for c in im.getdata():
+            if tuple(v // 16 for v in c) == best:
+                total += 1
+                acc = [a + v for a, v in zip(acc, c)]
+    return "#%02X%02X%02X" % tuple(round(a / total) for a in acc) if total else None
+
+
+def is_light(hex_color: str) -> bool:
+    return luminance(hex_color) > 0.45
+
+
+def suggest_colors(palette: list[str], background: str | None = None) -> dict:
+    """Pick background, accent and text colors from a palette.
+    background: the designs' own background (from background_color); decides a light or dark style.
+    Without it, the darkest color becomes the background (a dark style)."""
+    if not palette and not background:
         return {}
-    darkest = min(palette, key=luminance)
-    others = [c for c in palette if c != darkest]
-    # accent: the most colorful remaining color that stands out on the background
+    palette = list(palette)
+
     def chroma(c):
         r, g, b = _rgb(c)
         return max(r, g, b) - min(r, g, b)
-    accent = max(others, key=lambda c: (contrast(c, darkest) > 2.2, chroma(c)), default=DEFAULT_COLORS["accent"])
-    light = max(palette, key=luminance)
+
+    def far(a, b):
+        return sum((x - y) ** 2 for x, y in zip(_rgb(a), _rgb(b))) > 2500
+
+    bg = background or min(palette, key=luminance)
+    others = [c for c in palette if far(c, bg)]
+    # accent: the most colorful remaining color that stands out on the background
+    accent = max(others, key=lambda c: (contrast(c, bg) > 2.2, chroma(c)), default=DEFAULT_COLORS["accent"])
+    if is_light(bg):
+        # Light style: dark text on the light background, white (or soft grey) cards.
+        darkest = min(palette + [bg], key=luminance)
+        text = darkest if contrast(darkest, bg) >= 4.5 else readable_on(bg)
+        card = "#FFFFFF" if contrast("#FFFFFF", bg) > 1.04 else "#F1F3F9"
+        return {"primary": bg, "accent": accent, "text_on_primary": text, "card": card,
+                "text_on_card": text if contrast(text, card) >= 4.5 else readable_on(card)}
+    light = max(palette + [bg], key=luminance)
     card = light if luminance(light) > 0.7 else "#F4F5F7"
-    return {"primary": darkest, "accent": accent, "text_on_primary": readable_on(darkest), "card": card,
+    return {"primary": bg, "accent": accent, "text_on_primary": readable_on(bg), "card": card,
             "text_on_card": readable_on(card)}
+
+
+def suggest_from_files(uid: int) -> dict:
+    """Colors suggested from the person's logos and sample designs:
+    {"palette": [...], "colors": {...}, "style": "light" | "dark"}, or {} when there is nothing to read."""
+    logos = [p for p in (file_path(uid, "logo_light_bg"), file_path(uid, "logo_dark_bg")) if p]
+    refs = references(uid)
+    if not (logos or refs):
+        return {}
+    pal = palette_from_images(refs + logos)
+    bg = background_color(refs) if refs else None
+    colors = suggest_colors(pal, bg)
+    if not colors:
+        return {}
+    return {"palette": pal, "colors": colors, "style": "light" if is_light(colors["primary"]) else "dark"}
 
 
 # ---------- files ----------
@@ -257,8 +333,15 @@ def load(uid: int, fallback_name: str = "My Brand") -> dict:
         "layouts": LAYOUT_NOTES,
         "preferred_layouts": r.get("preferred_layouts") or [],
         "guidelines_text": r.get("guidelines_text") or "",
+        "templates": _templates(uid),
+        "templates_dir": str(d / "templates"),
         "show_footer": False,
     }
+
+
+def _templates(uid: int) -> list[dict]:
+    from . import templates
+    return templates.list_(uid)
 
 
 def kit(uid: int) -> dict:
@@ -285,6 +368,13 @@ def for_agent(uid: int, fallback_name: str) -> dict:
     out["colors"] = {COLOR_LABELS.get(k, k): v for k, v in b["colors"].items() if k in COLOR_LABELS}
     if b["guidelines_text"]:
         out["brand_guidelines"] = b["guidelines_text"][:6000]
+    from . import templates
+    mine = [{"layout": templates.layout_id(t), "name": t["name"], "suits": t.get("description", ""),
+             "fields": templates.fields(t)} for t in b["templates"]]
+    if mine:
+        out["my_layouts"] = mine
+        out["my_layouts_note"] = ("Layouts learned from this person's own designs. Prefer these over the built-in "
+                                  "layouts; fill only the listed fields (headline, subtext, label, cta, items).")
     return out
 
 
@@ -311,7 +401,8 @@ def analyze(uid: int, fallback_name: str) -> dict:
 
     r = _raw(uid)
     content = []
-    for p in references(uid)[:6]:
+    refs = references(uid)
+    for p in refs[::max(1, -(-len(refs) // 6))][:6]:  # up to 6, spread across all samples
         im = Image.open(p).convert("RGB")
         im.thumbnail((1000, 1000))
         buf = io.BytesIO()

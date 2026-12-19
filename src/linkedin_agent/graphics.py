@@ -460,25 +460,231 @@ _RENDER = {"cover": _cover, "list": _list, "question": _question, "card": _card,
            "stat": _stat, "banner": _banner, "quote": _quote, "tip": _tip, "cta": _cta}
 
 
+# ---------- layouts learned from the person's own designs (templates.py) ----------
+
+MY_PREFIX = "my:"
+_ROLE_COLORS = {"background": "primary", "accent": "accent", "text": "text_on_primary", "card": "card",
+                "card_text": "text_on_card", "muted": "muted"}
+
+
+def _tcolor(brand: dict, value: str | None):
+    """A template color (brand role, 'white', hex or 'none') as an RGB hex, or None for no color."""
+    if not value or value == "none":
+        return None
+    if value == "white":
+        return "#FFFFFF"
+    if value in _ROLE_COLORS:
+        return brand["colors"][_ROLE_COLORS[value]]
+    return value if value.startswith("#") else None
+
+
+def _tfont_kind(e: dict) -> str:
+    if e.get("font") == "condensed":
+        return "condensed"
+    if e.get("font") == "heading":
+        return "heavy" if e.get("weight") == "heavy" else "bold"
+    return "medium" if e.get("weight") in ("medium", "bold", "heavy") else "regular"
+
+
+def _tshape(d: ImageDraw.ImageDraw, e: dict, box: tuple, brand: dict) -> None:
+    fill, outline = _tcolor(brand, e.get("fill")), _tcolor(brand, e.get("outline"))
+    if not (fill or outline) or e.get("shape", "none") == "none":
+        return
+    x0, y0, x1, y1 = box
+    width = max(2, int(min(x1 - x0, y1 - y0) * 0.06)) if outline else 0
+    shape = e["shape"]
+    if shape == "circle":
+        d.ellipse(box, fill=fill, outline=outline, width=width)
+    elif shape in ("rounded", "pill"):
+        r = (y1 - y0) / 2 if shape == "pill" else min(x1 - x0, y1 - y0) * 0.14
+        d.rounded_rectangle(box, radius=max(1, int(r)), fill=fill, outline=outline, width=width)
+    else:
+        d.rectangle(box, fill=fill, outline=outline, width=width)
+
+
+def _tpaste(img: Image.Image, src: Image.Image, box: tuple, align: str = "center", cover: bool = False) -> None:
+    x0, y0, x1, y1 = box
+    bw, bh = max(1, x1 - x0), max(1, y1 - y0)
+    src = src.convert("RGBA")
+    if cover:
+        scale = max(bw / src.width, bh / src.height)
+        src = src.resize((max(1, int(src.width * scale + 0.5)), max(1, int(src.height * scale + 0.5))))
+        left, top = (src.width - bw) // 2, (src.height - bh) // 2
+        src = src.crop((left, top, left + bw, top + bh))
+    else:
+        src.thumbnail((bw, bh))
+    px = x0 if align == "left" else (x1 - src.width if align == "right" else x0 + (bw - src.width) // 2)
+    img.paste(src, (px, y0 + (bh - src.height) // 2), src)
+
+
+def _ttext(d, brand, e, box, text, mask_highlight="", scale_w=1080):
+    """Fit text into the element's box with its font, alignment and colors."""
+    x0, y0, x1, y1 = box
+    pad = int((x1 - x0) * 0.08) if e.get("shape", "none") != "none" and _tcolor(brand, e.get("fill")) else 0
+    bw, bh = max(10, x1 - x0 - 2 * pad), max(10, y1 - y0 - (pad // 2) * 2)
+    if e.get("uppercase"):
+        text = text.upper()
+    start = max(14, int((e.get("size") or 0.05) * scale_w))
+    kind = _tfont_kind(e)
+    spacing = 1.0 if kind == "condensed" else 1.12
+    font, lines, size = _fit(d, brand, kind, text, bw, bh, start, min(14, start), spacing)
+    color = _tcolor(brand, e.get("text_color")) or brand["colors"]["text_on_primary"]
+    total = len(lines) * int(size * spacing)
+    va = e.get("valign", "top")
+    ty = y0 + (bh - total) // 2 + pad // 2 if va == "middle" else (y1 - total - pad // 2 if va == "bottom" else y0 + pad // 2)
+    align = e.get("align", "left")
+    hl = _tcolor(brand, e.get("highlight_color"))
+    mask = highlight_mask(text, mask_highlight) if (mask_highlight and hl) else None
+    for line_i, line in enumerate(lines):
+        lw = d.textlength(line, font=font)
+        lx = x0 + pad + ((bw - lw) / 2 if align == "center" else (bw - lw if align == "right" else 0))
+        before = sum(len(ln.split()) for ln in lines[:line_i])
+        _draw_lines(d, [line], font, size, lx, ty, color, spacing, mask=mask[before:] if mask else None, hl_fill=hl)
+        ty += int(size * spacing)
+
+
+def _tlist(d, brand, e, box, items, scale_w=1080):
+    x0, y0, x1, y1 = box
+    items = [i for i in items if str(i).strip()][:8]
+    if not items:
+        return
+    row_h = (y1 - y0) / len(items)
+    marker = e.get("marker", "number")
+    accent = _tcolor(brand, e.get("highlight_color")) or brand["colors"]["accent"]
+    color = _tcolor(brand, e.get("text_color")) or brand["colors"]["text_on_primary"]
+    m = int(min(row_h * 0.62, (x1 - x0) * 0.12)) if marker != "none" else 0
+    gap = int(m * 0.45)
+    tx0 = x0 + m + gap
+    kind = _tfont_kind(e)
+    start = max(14, min(int((e.get("size") or 0.035) * scale_w), int(row_h * 0.55)))
+    # one font size for every row: the size at which the longest row fits
+    longest = max(items, key=len)
+    font, _, size = _fit(d, brand, kind, longest, x1 - tx0, int(row_h * 0.9), start, 14, 1.1, max_lines=2)
+    for i, item in enumerate(items):
+        ry = y0 + i * row_h
+        cy = ry + row_h / 2
+        if marker != "none":
+            mb = (x0, int(cy - m / 2), x0 + m, int(cy + m / 2))
+            if marker == "bullet":
+                r = m * 0.22
+                d.ellipse((mb[0] + m / 2 - r, cy - r, mb[0] + m / 2 + r, cy + r), fill=accent)
+            elif marker == "check":
+                d.line([(mb[0] + m * 0.15, cy), (mb[0] + m * 0.42, cy + m * 0.28), (mb[0] + m * 0.9, cy - m * 0.32)],
+                       fill=accent, width=max(3, int(m * 0.13)))
+            else:
+                d.rounded_rectangle(mb, radius=int(m * 0.22), fill=accent)
+                nf = _font(brand, "heavy", int(m * 0.5))
+                num = f"{i + 1:02d}"
+                d.text((mb[0] + (m - d.textlength(num, font=nf)) / 2, cy - m * 0.3), num, font=nf,
+                       fill=_readable(accent))
+        lines = _wrap(d, item, font, x1 - tx0)[:2]
+        lh = int(size * 1.1)
+        ty = cy - len(lines) * lh / 2
+        for line in lines:
+            d.text((tx0, ty), line, font=font, fill=color)
+            ty += lh
+
+
+def _readable(hex_color: str) -> str:
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return "#0F172A" if (0.299 * r + 0.587 * g + 0.114 * b) > 160 else "#FFFFFF"
+
+
+def template_size(tpl: dict) -> tuple[int, int]:
+    aspect = max(0.5, min(2.0, float(tpl.get("aspect") or 1)))
+    return (1080, int(round(1080 / aspect)))
+
+
+def render_template(tpl: dict, content: dict, brand: dict, assets_dir: Path | None = None,
+                    original_text: bool = False) -> Image.Image:
+    """Draw a learned layout with new content: {headline, highlight, subtext, label, cta, items, page}.
+    original_text=True draws the sample's own words instead (to compare the template with the original)."""
+    w, h = template_size(tpl)
+    img = Image.new("RGB", (w, h), _tcolor(brand, tpl.get("background")) or brand["colors"]["primary"])
+    if tpl.get("background") == "background":
+        _background(img, brand)
+    d = ImageDraw.Draw(img)
+    brand_text = {"brand_name": brand.get("name", ""), "handle": ("@" + brand["handle"].lstrip("@"))
+                  if brand.get("handle") else "", "website": brand.get("website", "")}
+    for e in tpl.get("elements", []):
+        box = (int(e["x"] * w), int(e["y"] * h), int((e["x"] + e["w"]) * w), int((e["y"] + e["h"]) * h))
+        kind = e.get("kind")
+        if kind == "shape":
+            _tshape(d, e, box, brand)
+        elif kind == "image":
+            src = Path(assets_dir or ".") / e.get("src", "")
+            if e.get("src") and src.is_file():
+                _tpaste(img, Image.open(src), box, cover=True)
+        elif kind == "logo":
+            logo = brand.get("logo_path")
+            if logo and Path(logo).is_file():
+                _tpaste(img, Image.open(logo), box, e.get("align", "left"))
+            else:
+                _ttext(d, brand, {**e, "font": "heading", "weight": "heavy", "shape": "none"}, box,
+                       brand.get("name", ""), scale_w=w)
+        elif kind == "list":
+            items = e.get("items") if original_text else (content.get("items") or [])
+            if items:
+                _tshape(d, e, box, brand)
+                _tlist(d, brand, e, box, items, w)
+        elif kind == "text":
+            role = e.get("role", "static")
+            if original_text or role == "static":
+                text = e.get("text", "")
+            elif role in brand_text:
+                text = brand_text[role] or (e.get("text", "") if role == "brand_name" else "")
+            elif role == "page":
+                text = content.get("page", "")
+            else:
+                text = content.get(role, "")
+            if not str(text).strip():
+                continue  # a field this post doesn't use: leave out its text and its pill/box
+            _tshape(d, e, box, brand)
+            _ttext(d, brand, e, box, str(text), "" if original_text else content.get("highlight", "")
+                   if role == "headline" else "", w)
+    return img
+
+
+def my_layouts(brand: dict) -> dict:
+    """{layout id: template} for the layouts learned from this person's designs."""
+    return {MY_PREFIX + t["id"]: t for t in brand.get("templates") or []}
+
+
+def all_layouts(brand: dict | None = None) -> list[str]:
+    return list(my_layouts(brand or {})) + LAYOUTS
+
+
+def layout_label(brand: dict | None, layout: str) -> str:
+    t = my_layouts(brand or {}).get(layout)
+    return f"★ {t['name']}" if t else layout.capitalize()
+
+
 def make_post_graphic(headline: str, subtext: str = "", platform: str = "linkedin", style: str | None = None,
                       filename: str | None = None, layout: str | None = None, label: str = "",
                       items: list[str] | None = None, page: str = "01", highlight: str = "",
-                      out_dir: Path | None = None, brand: dict | None = None) -> Path:
+                      out_dir: Path | None = None, brand: dict | None = None, cta: str = "") -> Path:
     """Render a post image in one of the brand layouts and return its path (in data/exports/).
     `highlight`: words of the headline to draw in the highlight color (gold; white on the gold cover headline)."""
     brand = brand or load_brand()
     layout = layout or _OLD_STYLES.get(style or "", None) or ("list" if items else "question")
-    if layout not in _RENDER:
-        raise ValueError(f"layout must be one of {LAYOUTS}")
-    img = Image.new("RGB", SIZES.get(platform, SIZE), brand["colors"]["primary"])
-    _background(img, brand)
-    _RENDER[layout](img, brand, headline=headline, subtext=subtext, label=label, items=items, page=page,
-                    highlight=highlight)
+    mine = my_layouts(brand)
+    if layout in mine:
+        img = render_template(mine[layout], {"headline": headline, "highlight": highlight, "subtext": subtext,
+                                             "label": label, "cta": cta, "items": items or [], "page": page},
+                              brand, brand.get("templates_dir"))
+    elif layout in _RENDER:
+        img = Image.new("RGB", SIZES.get(platform, SIZE), brand["colors"]["primary"])
+        _background(img, brand)
+        _RENDER[layout](img, brand, headline=headline, subtext=subtext, label=label, items=items, page=page,
+                        highlight=highlight)
+    else:
+        raise ValueError(f"layout must be one of {all_layouts(brand)}")
     out_dir = Path(out_dir or EXPORT_DIR)
     out_dir.mkdir(parents=True, exist_ok=True)
     if not filename:
         slug = re.sub(r"[^a-z0-9]+", "-", headline.lower()).strip("-")[:40]
-        filename = f"{datetime.now():%Y%m%d-%H%M%S-%f}-{layout}-{slug}.png"
+        filename = f"{datetime.now():%Y%m%d-%H%M%S-%f}-{layout.replace(':', '-')}-{slug}.png"
     out = out_dir / filename
     img.save(out)
     return out
@@ -490,20 +696,21 @@ def make_post_graphic(headline: str, subtext: str = "", platform: str = "linkedi
 # stat, quote...) slides, then a cta slide. Page numbers are added automatically.
 
 CAROUSEL_MIN, CAROUSEL_MAX = 2, 10
-_SLIDE_KEYS = ("layout", "headline", "subtext", "label", "items", "highlight")
+_SLIDE_KEYS = ("layout", "headline", "subtext", "label", "items", "highlight", "cta")
 
 
 def is_carousel(spec: dict | None) -> bool:
     return bool(spec) and spec.get("layout") == "carousel"
 
 
-def clean_slides(slides: list[dict]) -> list[dict]:
+def clean_slides(slides: list[dict], brand: dict | None = None) -> list[dict]:
     """Keep only known keys and valid layouts; raise ValueError when the carousel can't be drawn."""
     out = []
+    valid = all_layouts(brand)
     for i, s in enumerate(slides or [], start=1):
         s = {k: s.get(k) for k in _SLIDE_KEYS if s.get(k) not in (None, "", [])}
-        if s.get("layout") not in _RENDER:
-            raise ValueError(f"Slide {i}: layout must be one of {', '.join(_RENDER)}.")
+        if s.get("layout") not in valid:
+            raise ValueError(f"Slide {i}: layout must be one of {', '.join(valid)}.")
         if not str(s.get("headline", "")).strip():
             raise ValueError(f"Slide {i} needs a headline.")
         if s["layout"] == "list" and not s.get("items"):
@@ -519,7 +726,7 @@ def clean_slides(slides: list[dict]) -> list[dict]:
 def make_carousel(slides: list[dict], platform: str = "linkedin", out_dir: Path | None = None,
                   brand: dict | None = None) -> list[Path]:
     """Render every slide (pages 01, 02, ...) and return the image paths in order."""
-    slides = clean_slides(slides)
+    slides = clean_slides(slides, brand)
     stamp = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
     return [make_post_graphic(platform=platform, page=f"{i:02d}", filename=f"{stamp}-carousel-{i:02d}.png",
                               out_dir=out_dir, brand=brand, **s)
