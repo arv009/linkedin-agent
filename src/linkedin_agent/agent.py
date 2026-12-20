@@ -34,10 +34,12 @@ short paragraphs, practical value, a question or call to action at the end, 3-5 
 3. Call score_drafts with all variants (media_type "image" if it gets a graphic, "carousel" for carousels), then \
 best_posting_times for the winner.
 4. Submit the best one with submit_post_draft: the caption, suggested_time, predicted_engagement, one-line \
-agent_notes on why it won, and a graphic plan. Layouts: cover (first slide of a how-to), list (3-5 tips), \
-question (a hook), banner (bold statement), stat (a number, label = the big number), quote (label = author), \
-card (story style), or carousel (layout "carousel" with slides: a cover, one tip slide per point, cta last; \
-LinkedIn shows it as a swipeable document). Vary layouts between posts. Leave the graphic out for text-only posts.
+agent_notes on why it won, and a graphic plan. brand_guidelines.layouts says what each layout is for and which \
+fields it uses (tag, headline, highlight, subtext, label, items, cta, photo, icon). Keep graphic text short: \
+headlines up to ~10 words in sentence case, one idea per slide. Carousels (layout "carousel" with slides, LinkedIn \
+shows them as a swipeable document): a cover or question slide, step slides (or point / checklist / stats), and a \
+cta slide last. Use photo layouts only with a file listed in brand_guidelines.photos. Only use real numbers in stat \
+and stats layouts. Vary layouts between posts. Leave the graphic out for text-only posts.
 5. Tell the user the draft number and that it's waiting in the Review Queue; summarize the other variants briefly.
 
 Other things you can do: content ideas and calendars, analysis of what works (use the data tools, never invent \
@@ -62,11 +64,16 @@ GRAPHIC_SCHEMA = {
         "subtext": {"type": "string", "description": "card: body text; stat: small spaced word."},
         "label": {"type": "string", "description": "list: tag; stat: the big number; quote: author; tip: title."},
         "items": {"type": "array", "items": {"type": "string"}, "description": "list layout: 3-5 short rows."},
-        "cta": {"type": "string", "description": "my: layouts with a cta field: button text (2-4 words)."},
+        "cta": {"type": "string", "description": "Button text (cta, photo layouts, my: layouts with a cta field)."},
+        "tag": {"type": "string", "description": "Small pill text (topic, 'Swipe for 5 fixes \u2192', 'Save this')."},
+        "photo": {"type": "string", "description": "Photo layouts: a file name from brand_guidelines.photos."},
+        "icon": {"type": "string", "description": "step layout: phone, clock, cursor, star, chat, search, target, "
+                 "monitor, mobile, calendar, chart or mail."},
         "title": {"type": "string", "description": "carousel: document title."},
         "slides": {"type": "array", "description": "carousel only: 3-10 slides, each a single-image plan.",
                    "items": {"type": "object", "properties": {
                        "layout": {"type": "string"}, "headline": {"type": "string"}, "cta": {"type": "string"},
+                       "tag": {"type": "string"}, "photo": {"type": "string"}, "icon": {"type": "string"},
                        "highlight": {"type": "string"}, "subtext": {"type": "string"}, "label": {"type": "string"},
                        "items": {"type": "array", "items": {"type": "string"}}},
                        "required": ["layout", "headline"]}},
@@ -178,6 +185,8 @@ class LinkedInAgent:
         if name == "submit_post_draft":
             spec = args.get("graphic") or None
             kit = brand.kit(uid)
+            if spec and spec.get("layout") in graphics._ALIASES:
+                spec["layout"] = graphics._ALIASES[spec["layout"]]
             if spec and graphics.is_carousel(spec):
                 spec["slides"] = graphics.clean_slides(spec.get("slides", []), kit)
             elif spec and spec.get("layout") not in graphics.all_layouts(kit):

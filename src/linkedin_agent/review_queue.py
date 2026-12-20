@@ -122,7 +122,7 @@ def make_graphic(uid: int, draft_id: int) -> Path:
         _update(uid, draft_id, image_path=str(paths[0]), slide_paths=json.dumps([str(p) for p in paths]),
                 image_url=None, canva_design_id=None, canva_edit_url=None)
         return paths[0]
-    keys = ("headline", "subtext", "label", "items", "highlight", "cta")
+    keys = ("headline", "subtext", "label", "items", "highlight", "cta", "tag", "photo", "icon")
     path = graphics.make_post_graphic(layout=spec.get("layout"), out_dir=out, brand=kit,
                                       **{k: spec[k] for k in keys if spec.get(k)})
     _update(uid, draft_id, image_path=str(path), slide_paths=None, image_url=None,

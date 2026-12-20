@@ -46,13 +46,14 @@ with right:
         ui.card_title("Live preview", "With the suggested colors. Apply them to keep this look." if offer
                       else "How your graphics look with this kit")
         out = brand._dir(uid()) / "preview"
-        samples = [("list", {"headline": "3 ways to grow on LinkedIn", "label": "TIPS",
-                             "items": ["Post at your best time", "Lead with a hook", "End with a question"],
-                             "highlight": "grow"}),
-                   ("question", {"headline": "Are you posting at the right time?", "highlight": "right time"}),
-                   ("stat", {"headline": "This month we reached", "label": "5K", "subtext": "FOLLOWERS"}),
-                   ("tip", {"headline": "Write the first line like a headline: it's all people see before "
-                                        "'see more'.", "label": "Step 1"})]
+        samples = [("cover", {"headline": "Your posts should bring in customers", "highlight": "bring in",
+                              "tag": "Swipe for 3 fixes \u2192"}),
+                   ("step", {"headline": "Open with a strong first line", "page": "2/5",
+                             "subtext": "It's all people see before 'see more'. Make it about their problem."}),
+                   ("stat", {"label": "+120%", "headline": "profile views in one month", "tag": "LinkedIn analytics",
+                             "subtext": "Example number"}),
+                   ("cta", {"headline": "Want more calls from LinkedIn?", "cta": "Book a free call",
+                            "subtext": "I'll look at your profile and posts and tell you the one change to make."})]
         DEMO = {"headline": "3 ways to grow on LinkedIn", "highlight": "grow", "label": "TIPS",
                 "subtext": "Post when your audience is online, open with a hook and end with a question.",
                 "cta": "Book a call", "items": ["Post at your best time", "Lead with a hook", "End with a question"]}
@@ -117,6 +118,35 @@ def color_offer_box() -> None:
         if b[1].button("Keep mine", type="tertiary", key="offer_no"):
             st.session_state.pop("color_offer")
             st.rerun()
+
+
+def photo_library_card() -> None:
+    ui.card_title("Photos", f"Photos for the photo layouts (photo with text panel, photo beside text, photo on top). "
+                            f"Use your own photos or free stock photos (e.g. Unsplash). Up to {brand.MAX_PHOTOS}. "
+                            "Give them clear names (pizza.jpg, clinic.jpg): the AI picks photos by name.")
+    files = st.file_uploader("Photos", type=brand.IMAGE_TYPES, accept_multiple_files=True,
+                             key=f"photos_{st.session_state.up_n}", label_visibility="collapsed")
+    if files:
+        added, err = 0, ""
+        for f in files:
+            try:
+                brand.add_photo(uid(), f.name, f.getvalue())
+                added += 1
+            except brand.BrandError as e:
+                err = str(e)
+                break
+        st.session_state.up_n += 1
+        flash(f"Added {added} photo(s)." + (f" {err}" if err else ""), "warning" if err else "success")
+        st.rerun()
+    pics = brand.photos(uid())
+    if pics:
+        cols = st.columns(5)
+        for i, p in enumerate(pics):
+            with cols[i % 5]:
+                st.image(str(p), width="stretch", caption=p.name)
+                if st.button("Remove", key=f"rmphoto_{p.name}", type="tertiary"):
+                    brand.remove_photo(uid(), p.name)
+                    st.rerun()
 
 
 def learned_layouts_card() -> None:
@@ -324,6 +354,8 @@ with left:
                             if st.session_state.get("color_offer"):
                                 offer_colors()
                             st.rerun()
+        with ui.card("photos"):
+            photo_library_card()
         with ui.card("learned"):
             learned_layouts_card()
         with ui.card("guide"):

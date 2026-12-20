@@ -24,7 +24,7 @@ from . import brand
 STUDY_MODEL = os.getenv("BRAND_STUDY_MODEL", "claude-opus-5-5")
 FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"}
 
-COLOR_ROLES = {"background": "primary", "accent": "accent", "text": "text_on_primary", "card": "card",
+COLOR_ROLES = {"background": "primary", "accent": "accent", "accent2": "accent2", "text": "text_on_primary", "card": "card",
                "card_text": "text_on_card", "muted": "muted"}
 TEXT_ROLES = ["headline", "subtext", "label", "cta", "page", "brand_name", "handle", "website", "static"]
 CONTENT_ROLES = ["headline", "subtext", "label", "cta"]  # filled with each post's own words

@@ -56,6 +56,49 @@ def writing_tips(text: str):
         st.error(f"LinkedIn posts can be at most {LIMIT:,} characters.", icon=":material/error:")
 
 
+def photo_picker(current: str, key: str) -> str:
+    """Choose a photo from the Brand Kit photo library, or upload a new one into it."""
+    pics = [p.name for p in brand.photos(uid())]
+    c = st.columns([1.4, 1], vertical_alignment="bottom")
+    choice = c[0].selectbox("Photo", ["(no photo yet)"] + pics, key=f"{key}_photo",
+                            index=pics.index(current) + 1 if current in pics else 0)
+    up = c[1].file_uploader("Add a photo", type=brand.IMAGE_TYPES, key=f"{key}_photo_up_{st.session_state.get('up_n', 0)}",
+                            label_visibility="collapsed")
+    if up is not None:
+        try:
+            name = brand.add_photo(uid(), up.name, up.getvalue())
+            st.session_state[f"{key}_photo"] = name
+            st.session_state["up_n"] = st.session_state.get("up_n", 0) + 1
+            st.rerun()
+        except brand.BrandError as e:
+            st.error(str(e))
+    if choice != "(no photo yet)":
+        st.image(str(brand.photos_dir(uid()) / choice), width=160)
+    return "" if choice == "(no photo yet)" else choice
+
+
+def spec_fields(spec: dict, labels: dict, key: str) -> dict:
+    """The inputs a layout needs, in its order; returns the filled-in fields."""
+    out = {}
+    for f, label in labels.items():
+        if f == "photo":
+            out[f] = photo_picker(spec.get("photo", ""), key)
+        elif f == "items":
+            raw = st.text_area(label + " (one per line)", "\n".join(spec.get("items") or []), height=110,
+                               key=f"{key}_items")
+            out[f] = [i for i in raw.split("\n") if i.strip()]
+        elif f == "subtext":
+            out[f] = st.text_area(label, spec.get("subtext", ""), height=80, key=f"{key}_sub")
+        elif f == "icon":
+            icons = ["(automatic)"] + graphics.ICONS
+            cur = spec.get("icon", "")
+            pick = st.selectbox(label, icons, index=icons.index(cur) if cur in icons else 0, key=f"{key}_icon")
+            out[f] = "" if pick == "(automatic)" else pick
+        else:
+            out[f] = st.text_input(label, spec.get(f, ""), key=f"{key}_{f}")
+    return out
+
+
 def graphic_editor(d):
     spec = d["graphic_spec"]
     key = f"g{d['id']}"
@@ -83,21 +126,13 @@ def graphic_editor(d):
                                   format_func=lambda x: graphics.layout_label(BRAND, x),
                                   help="★ = layouts learned from your own designs (Brand Kit → Designs).")
             mine = graphics.my_layouts(BRAND).get(layout)
-            used = templates.fields(mine) if mine else ["headline", "label", "subtext"] + (
-                ["items"] if layout == "list" else [])
-            headline = st.text_input("Headline", spec.get("headline", ""), key=f"{key}_head")
-            c = st.columns(2)
-            highlight = c[0].text_input("Highlight words", spec.get("highlight", ""), key=f"{key}_hl")
-            label = c[1].text_input("Label" if mine else "Label / big number", spec.get("label", ""),
-                                    key=f"{key}_label") if "label" in used else ""
-            subtext = st.text_area("Body text" if mine else "Subtext", spec.get("subtext", ""), height=80,
-                                   key=f"{key}_sub") if "subtext" in used else ""
-            cta = st.text_input("Button text", spec.get("cta", ""), key=f"{key}_cta") if "cta" in used else ""
-            items = st.text_area("List rows (one per line)", "\n".join(spec.get("items") or []), height=100,
-                                 key=f"{key}_items") if "items" in used else ""
-            new = {k: v for k, v in {"layout": layout, "headline": headline, "highlight": highlight, "label": label,
-                                     "subtext": subtext, "cta": cta,
-                                     "items": [i for i in items.split("\n") if i.strip()]}.items() if v}
+            if mine:
+                labels = {"headline": "Headline", "highlight": "Highlight words"}
+                labels.update({f: templates.ROLE_HELP.get(f, f).capitalize() for f in templates.fields(mine)})
+            else:
+                labels = graphics.LAYOUT_FIELDS.get(graphics._ALIASES.get(layout, layout), {"headline": "Headline"})
+            new = {"layout": layout, **spec_fields(spec, labels, key)}
+            new = {k: v for k, v in new.items() if v}
         b = st.columns(2)
         if b[0].button("Create graphic" if not d["image_path"] else "Update graphic", key=f"{key}_make",
                        type="primary", disabled=new is None, width="stretch", icon=":material/brush:"):
@@ -161,7 +196,7 @@ def new_draft():
                 spec = None
                 if layout != "Text only":
                     spec = {"layout": layout, "headline": headline or text.split("\n")[0][:60]}
-                    if layout == "list":
+                    if "items" in graphics.LAYOUT_FIELDS.get(layout, {}):
                         spec["items"] = [ln.strip("-•1234567890. ").strip() for ln in text.split("\n")
                                          if ln.strip()][1:5] or ["Point one", "Point two", "Point three"]
                     if layout == "stat":

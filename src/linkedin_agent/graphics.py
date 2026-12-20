@@ -1,19 +1,24 @@
-"""Make on-brand post images locally with Pillow, in the style of the brand's Canva designs.
+"""Make on-brand LinkedIn graphics locally with Pillow (1080 x 1080).
 
-Four layouts (see "layouts" in brand.json):
-  cover     carousel cover: huge accent-color headline, page number, half-circle with an arrow
-  list      numbered list: label tag, headline, 3-5 numbered rows, chevrons
-  question  condensed uppercase headline with an underline
-  card      email-style white card with headline, body and a notification pill
-  stat      headline over a giant gold number/word with a small spaced-out word across it
-  banner    big uppercase headline; highlighted words sit on a gold bar; gold triangle stacks
-  quote     quote in an open gold frame, author underneath
-  tip       carousel inner slide: gold background, navy body text, page circle, checker pattern
-  cta       closing slide: gold uppercase call to action on navy, page circle, checker pattern
-
-Headline words can be highlighted (all layouts except card and tip). Colors, fonts, logo, handle and website come from brand.json. Fonts are bundled in assets/fonts
-so images look the same on Streamlit Cloud. assets/logo.png is the white logo used on the navy
-background (assets/logo_dark.png is the navy version, for light backgrounds).
+The built-in layouts follow one design system (dark "night" slides with an accent corner circle and a dot, light
+"ground" slides, round pills, sentence-case headlines, logo and handle on every post), drawn in each person's Brand
+Kit colors, fonts and logo:
+  cover        night carousel cover: headline in stacked pills, one filled, arrow at the end
+  question     night statement or question, highlighted words on an accent pill, short line under it
+  stat         night big result: giant number (label), what it means (headline), source (subtext)
+  myth         night myth vs fact: the myth struck through (subtext), the fact (headline)
+  quote        ground quote with a quote circle and the author (label)
+  step         ground carousel step: number circle, headline, body, line icon
+  point        ground point: tag, headline, body
+  checklist    ground checklist card: tag, headline, checked rows (items), footnote
+  list         ground numbered list: tag, headline, numbered rows (items)
+  stats        ground results: tag, headline, up to 3 stat cards (items "1,460 | clicks from ads")
+  grid         ground cards: headline, up to 4 cards with icons (items "Title | text")
+  cta          accent call to action: headline, line of text, button (cta)
+  photo        a photo with a dark text panel at the bottom (tag, headline, subtext, button)
+  photo_split  text and checked rows on the left, the photo in a tall card on the right
+  photo_top    the photo across the top, headline and body or a numbered list below
+Layouts learned from a person's own designs (templates.py) are drawn by render_template.
 """
 import json
 import re
@@ -28,8 +33,9 @@ EXPORT_DIR = ROOT / "data" / "exports"
 
 SIZE = (1080, 1080)  # the brand's Canva designs are square
 SIZES = {"instagram": SIZE, "facebook": SIZE, "linkedin": SIZE}
-LAYOUTS = ["cover", "list", "question", "card", "stat", "banner", "quote", "tip", "cta"]
-_OLD_STYLES = {"bold": "question", "light": "card", "accent": "cover"}  # earlier style names
+LAYOUTS = ["cover", "question", "stat", "myth", "quote", "step", "point", "checklist", "list", "stats", "grid", "cta",
+           "photo", "photo_split", "photo_top"]
+_OLD_STYLES = {"bold": "question", "light": "point", "accent": "cover"}  # earlier style names
 
 
 def load_brand() -> dict:
@@ -87,6 +93,30 @@ def highlight_mask(text: str, highlight: str | None) -> list[bool]:
     return mask
 
 
+ARROW = "\u2192"
+
+
+def _dtext(d, xy, text, font, fill) -> None:
+    """d.text that draws '→' as a small arrow shape (works with fonts that have no arrow glyph)."""
+    if ARROW not in text:
+        d.text(xy, text, font=font, fill=fill)
+        return
+    x, y = xy
+    size = getattr(font, "size", 20)
+    aw = d.textlength("\u2014", font=font)
+    for i, part in enumerate(text.split(ARROW)):
+        if part:
+            d.text((x, y), part, font=font, fill=fill)
+            x += d.textlength(part, font=font)
+        if i < text.count(ARROW):
+            cy = y + size * 0.62
+            w = max(2, int(size * 0.09))
+            d.line([(x + aw * 0.12, cy), (x + aw * 0.88, cy)], fill=fill, width=w)
+            d.line([(x + aw * 0.6, cy - size * 0.2), (x + aw * 0.88, cy), (x + aw * 0.6, cy + size * 0.2)],
+                   fill=fill, width=w)
+            x += aw
+
+
 def _draw_lines(d, lines, font, size, x, y, fill, spacing=1.05, align="left", width=None, mask=None, hl_fill=None):
     """Draw wrapped lines. With `mask` (one flag per word, see highlight_mask) flagged words use `hl_fill`."""
     k = 0  # index of the first word of the current line
@@ -97,18 +127,64 @@ def _draw_lines(d, lines, font, size, x, y, fill, spacing=1.05, align="left", wi
         words = line.split()
         flags = (mask or [])[k:k + len(words)]
         if not any(flags):
-            d.text((lx, y), line, font=font, fill=fill)
+            _dtext(d, (lx, y), line, font, fill)
         else:
             for j, word in enumerate(words):
                 before = " ".join(words[:j]) + (" " if j else "")
-                d.text((lx + d.textlength(before, font=font), y), word, font=font,
-                       fill=hl_fill if flags[j] else fill)
+                _dtext(d, (lx + d.textlength(before, font=font), y), word, font,
+                       hl_fill if flags[j] else fill)
         k += len(words)
         y += int(size * spacing)
     return y
 
 
 # ---------- brand pieces ----------
+# The design system (from the Arvin Marketing Pro post library): a dark "night" background with an accent circle in
+# the top-right corner and a small second-accent dot; light "ground" slides; round pills and circles; sentence-case
+# headlines; logo bottom-left and handle / website / page number bottom-right on every post. Every color comes from
+# the person's Brand Kit, so other brands get the same layouts in their own colors.
+
+M = 96            # page margin
+FOOT_Y = 1000     # vertical center of the footer row
+
+
+def _rgb_t(hex_color: str) -> tuple[int, int, int]:
+    h = (hex_color or "#000000").lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) if len(h) == 6 else (0, 0, 0)
+
+
+def _mix(a: str, b: str, t: float) -> str:
+    """Blend color a toward b by t (0 = a, 1 = b)."""
+    ra, rb = _rgb_t(a), _rgb_t(b)
+    return "#%02X%02X%02X" % tuple(round(x + (y - x) * t) for x, y in zip(ra, rb))
+
+
+def _is_dark(hex_color: str) -> bool:
+    r, g, b = _rgb_t(hex_color)
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 140
+
+
+def _palette(brand: dict, surface: str) -> dict:
+    """Colors for one kind of slide: 'night' (brand background), 'ground' (light panels) or 'accent' (cta)."""
+    c = brand["colors"]
+    accent, accent2 = c["accent"], c.get("accent2") or c["accent"]
+    if surface == "ground":
+        bg, text = c["card"], c["text_on_card"]
+    elif surface == "accent":
+        bg, text = accent, _readable(accent)
+    else:
+        bg, text = c["primary"], c["text_on_primary"]
+    dark = _is_dark(bg)
+    return {
+        "bg": bg, "text": text, "body": _mix(text, bg, 0.30), "faint": _mix(text, bg, 0.5),
+        "accent": accent if surface != "accent" else text, "accent2": accent2,
+        "tag_bg": _mix(bg, "#FFFFFF", 0.10) if dark else _mix(accent, bg, 0.88),
+        "tag_text": text if dark else accent,
+        "panel": "#FFFFFF" if not dark else _mix(bg, "#FFFFFF", 0.06),
+        "tint": _mix(accent, bg, 0.86) if not dark else _mix(bg, "#FFFFFF", 0.12),
+        "dark": dark,
+    }
+
 
 def _background(img: Image.Image, brand: dict) -> None:
     """Optional background template (the person's own branded backdrop), cropped to fill the square."""
@@ -119,351 +195,661 @@ def _background(img: Image.Image, brand: dict) -> None:
         bg = Image.open(path).convert("RGB")
     except OSError:
         return
-    w, h = img.size
-    scale = max(w / bg.width, h / bg.height)
-    bg = bg.resize((int(bg.width * scale + 0.5), int(bg.height * scale + 0.5)))
-    left, top = (bg.width - w) // 2, (bg.height - h) // 2
-    img.paste(bg.crop((left, top, left + w, top + h)))
+    _paste_cover(img, bg, (0, 0, img.width, img.height))
 
 
-def _logo(img: Image.Image, brand: dict, cx: int | None, x: int, y: int, scale: float = 1.0) -> None:
-    """Brand logo at (x, y), or centered on cx. Uses assets/logo.png when it exists."""
-    d = ImageDraw.Draw(img)
-    logo_file = ROOT / brand.get("logo_path", "") if brand.get("logo_path") else None
-    if logo_file and logo_file.is_file():
-        logo = Image.open(logo_file).convert("RGBA")
-        logo.thumbnail((int(300 * scale), int(110 * scale)))  # ~28% of the width, like the Canva designs
-        lx = cx - logo.width // 2 if cx is not None else x
-        img.paste(logo, (lx, y), logo)
+def _paste_cover(img: Image.Image, src: Image.Image, box: tuple, radius: int = 0) -> None:
+    """Fill box with src (cropped to cover), with rounded corners when radius > 0."""
+    x0, y0, x1, y1 = box
+    bw, bh = max(1, x1 - x0), max(1, y1 - y0)
+    src = src.convert("RGB")
+    scale = max(bw / src.width, bh / src.height)
+    src = src.resize((max(1, int(src.width * scale + 0.5)), max(1, int(src.height * scale + 0.5))), Image.LANCZOS)
+    left, top = (src.width - bw) // 2, (src.height - bh) // 2
+    src = src.crop((left, top, left + bw, top + bh))
+    mask = None
+    if radius:
+        mask = Image.new("L", (bw, bh), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, bw - 1, bh - 1), radius=radius, fill=255)
+    img.paste(src, (x0, y0), mask)
+
+
+def _logo_file(brand: dict, on_dark: bool) -> str:
+    for key in (("logo_on_dark", "logo_path") if on_dark else ("logo_on_light", "logo_path")):
+        p = brand.get(key)
+        if p and (ROOT / p).is_file():
+            return str(ROOT / p)
+    return ""
+
+
+def _logo(img: Image.Image, brand: dict, x: int, cy: int, on_dark: bool, height: int = 64) -> None:
+    """The brand logo with its left edge at x, centered on cy; the brand name in bold when there's no logo."""
+    f = _logo_file(brand, on_dark)
+    if f:
+        logo = Image.open(f).convert("RGBA")
+        logo.thumbnail((260, height))
+        img.paste(logo, (x, int(cy - logo.height / 2)), logo)
         return
-    c = brand["colors"]
-    top, bottom = (list(brand.get("logo_text") or []) + [brand["name"].upper(), ""])[:2]
-    f = _font(brand, "heavy", int(30 * scale))
-    sf = _font(brand, "medium", int(18 * scale))
-    tw = max(d.textlength(top, font=f), d.textlength(bottom, font=sf) if bottom else 0)
-    cursor = brand.get("logo_icon") == "cursor"  # the Arvin Marketing Pro mark; other brands get text only
-    icon_w = int(44 * scale) if cursor else 0
-    total = icon_w + tw
-    lx = int(cx - total / 2) if cx is not None else x
-    if cursor:
-        s = scale
-        ax, ay = lx + 6 * s, y + 18 * s
-        d.polygon([(ax, ay), (ax + 30 * s, ay + 12 * s), (ax + 17 * s, ay + 17 * s), (ax + 25 * s, ay + 34 * s),
-                   (ax + 18 * s, ay + 37 * s), (ax + 10 * s, ay + 20 * s), (ax + 2 * s, ay + 30 * s)],
-                  fill=c["text_on_primary"])
-        for dx, dy, ex, ey in [(-2, -6, -2, -14), (6, -6, 10, -13), (-8, 0, -15, -3)]:
-            d.line([(ax + dx * s, ay + dy * s), (ax + ex * s, ay + ey * s)], fill=c["text_on_primary"],
-                   width=max(2, int(3 * s)))
-    d.text((lx + icon_w, y), top, font=f, fill=c["text_on_primary"])
-    if bottom:
-        d.text((lx + icon_w, y + int(36 * scale)), bottom, font=sf, fill=c["text_on_primary"])
-
-
-def _footer(img: Image.Image, brand: dict) -> None:
-    """Social icons + handle and website, bottom right (as on the brand's designs)."""
     d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    f = _font(brand, "medium", 30)
-    small = _font(brand, "regular", 24)
-    handle, site = brand.get("handle", ""), brand.get("website", "")
-    right = w - 60
-    hx = right - d.textlength(handle, font=f)
-    y = h - 112
-    d.text((hx, y), handle, font=f, fill=c["text_on_primary"])
-    for i, letter in enumerate(["in", "ig", "f"]):  # three small round icons left of the handle
-        r = 17
-        cxp = hx - 26 - i * 42
-        d.ellipse([cxp - r, y + 21 - r, cxp + r, y + 21 + r], fill=c["text_on_primary"])
-        lf = _font(brand, "bold", 16)
-        d.text((cxp - d.textlength(letter, font=lf) / 2, y + 11), letter, font=lf, fill=c["primary"])
-    d.text((right - d.textlength(site, font=small), y + 44), site, font=small, fill=c["text_on_primary"])
+    color = "#FFFFFF" if on_dark else brand["colors"]["text_on_card"]
+    name = brand.get("name", "")
+    font = _font(brand, "heavy", 30)
+    if d.textlength(name, font=font) > 330:
+        font = _font(brand, "heavy", 24)
+    d.text((x, cy - 18), name, font=font, fill=color)
+
+
+def _footer(img, brand, pal, right: str = "", page: str = "") -> None:
+    """Logo bottom-left; page number (2 / 7), handle or website bottom-right."""
+    d = ImageDraw.Draw(img)
+    _logo(img, brand, M, FOOT_Y, pal["dark"])
+    w = img.width
+    if page and "/" in page:
+        a, b = page.split("/", 1)
+        txt, font, color = f"{int(a)} / {int(b)}" if a.isdigit() and b.isdigit() else page, \
+            _font(brand, "bold", 24), pal["accent"] if not pal["dark"] else pal["text"]
+    else:
+        txt, font, color = right, _font(brand, "medium", 26), pal["body"]
+    if txt:
+        d.text((w - M - d.textlength(txt, font=font), FOOT_Y - 15), txt, font=font, fill=color)
+
+
+def _handle(brand: dict) -> str:
+    h = (brand.get("handle") or "").strip()
+    return ("@" + h.lstrip("@").lower()) if h else _site(brand)
+
+
+def _site(brand: dict) -> str:
+    s = (brand.get("website") or "").strip()
+    return re.sub(r"^https?://", "", s).removeprefix("www.").rstrip("/")
+
+
+def _corner(d, pal, w) -> None:
+    """Accent circle in the top-right corner and the small second-accent dot."""
+    d.ellipse((w - 310, -190, w + 150, 270), fill=pal["accent"])
+    d.ellipse((702, 98, 778, 174), fill=pal["accent2"])
+
+
+def _tag(d, brand, pal, x, y, text, filled=False, size=26) -> int:
+    """A rounded tag pill; returns its right edge."""
+    if not text:
+        return x
+    font = _font(brand, "bold", size)
+    tw = d.textlength(text, font=font)
+    h = int(size * 2.05)
+    bg = pal["accent"] if filled else pal["tag_bg"]
+    fg = _readable(pal["accent"]) if filled else pal["tag_text"]
+    d.rounded_rectangle((x, y, x + tw + 48, y + h), radius=h // 2, fill=bg)
+    _dtext(d, (x + 24, y + (h - size * 1.25) / 2), text, font, fg)
+    return int(x + tw + 48)
+
+
+def _tags(d, brand, pal, x, y, tag: str, size=26) -> None:
+    """One or two tags ("Social media, Swipe →"): the second one is filled with the accent color."""
+    parts = [p.strip() for p in (tag or "").split(",") if p.strip()][:2]
+    for i, p in enumerate(parts):
+        x = _tag(d, brand, pal, x, y, p, filled=i == 1, size=size) + 12
+
+
+def _text(d, brand, text, x, y, max_w, max_h, start, minimum, fill, kind="heavy", spacing=1.12,
+          mask=None, hl_fill=None, max_lines=None) -> int:
+    """Fit and draw text in a box; returns the y below it."""
+    if not text:
+        return y
+    font, lines, size = _fit(d, brand, kind, text, max_w, max_h, start, minimum, spacing, max_lines)
+    return _draw_lines(d, lines, font, size, x, y, fill, spacing, mask=mask, hl_fill=hl_fill)
+
+
+def _pill_words(d, brand, pal, text, highlight, x, y, max_w, start=72, minimum=40) -> int:
+    """Headline where the highlighted words sit on a filled accent pill (like 'Google Ads or [Facebook] Ads first?')."""
+    words = text.split()
+    mask = highlight_mask(text, highlight)
+    spacing = 1.18
+    for size in range(start, minimum - 1, -2):
+        font = _font(brand, "bold", size)
+        lines = _wrap(d, text, font, max_w - 30)
+        if len(lines) * size * spacing <= 330:
+            break
+    k = 0
+    for line in lines:
+        lw = line.split()
+        cx = x
+        for j, word in enumerate(lw):
+            on = mask[k + j] if k + j < len(mask) else False
+            ww = d.textlength(word, font=font)
+            if on:
+                d.rounded_rectangle((cx - 12, y + size * 0.02, cx + ww + 12, y + size * 1.2), radius=int(size * 0.6),
+                                    fill=pal["accent"])
+            d.text((cx, y), word, font=font, fill=_readable(pal["accent"]) if on else pal["text"])
+            cx += ww + d.textlength(" ", font=font) + (14 if on else 0)
+        k += len(lw)
+        y += int(size * spacing)
+    return y
+
+
+# ---------- icons (line icons in a tinted circle) ----------
+
+ICONS = ["phone", "clock", "cursor", "star", "chat", "search", "target", "monitor", "mobile", "calendar", "chart",
+         "mail", "check", "heart", "pin", "money", "users", "megaphone"]
+_ICON_WORDS = {"phone": "call phone ring number", "clock": "fast speed time slow minute hour",
+               "cursor": "click button step next action", "star": "review proof trust rating",
+               "chat": "message customer write copy comment dm", "search": "seo google search find keyword",
+               "target": "ads ad campaign target facebook", "monitor": "website web site design page",
+               "mobile": "social media instagram app mobile", "calendar": "plan month week calendar schedule",
+               "chart": "report results growth data numbers analytics", "mail": "email newsletter inbox",
+               "check": "check done list", "heart": "love like loyal", "pin": "local map location city suburb",
+               "money": "price budget spend sales cost dollar", "users": "team people audience followers",
+               "megaphone": "announce launch promote brand"}
+
+
+def pick_icon(text: str, i: int = 0) -> str:
+    words = set(re.findall(r"[a-z]+", (text or "").lower()))
+    best = max(ICONS, key=lambda n: len(words & set(_ICON_WORDS[n].split())))
+    return best if words & set(_ICON_WORDS[best].split()) else ICONS[i % len(ICONS)]
+
+
+def _icon(d, name, cx, cy, r, pal, circle=True) -> None:
+    if circle:
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=pal["tint"])
+    c = pal["accent"]
+    s = r * 0.5
+    w = max(3, int(r * 0.09))
+    if name == "clock":
+        d.ellipse((cx - s, cy - s, cx + s, cy + s), outline=c, width=w)
+        d.line([(cx, cy - s * 0.55), (cx, cy), (cx + s * 0.45, cy + s * 0.3)], fill=c, width=w)
+    elif name == "cursor":
+        d.polygon([(cx - s * 0.7, cy - s * 0.7), (cx + s * 0.8, cy - s * 0.1), (cx + s * 0.05, cy + s * 0.1),
+                   (cx - s * 0.15, cy + s * 0.85)], outline=c, width=w)
+    elif name == "star":
+        import math
+        pts = []
+        for k in range(10):
+            rr = s if k % 2 == 0 else s * 0.45
+            a = -math.pi / 2 + k * math.pi / 5
+            pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+        d.polygon(pts, outline=c, width=w)
+    elif name == "chat":
+        d.rounded_rectangle((cx - s, cy - s * 0.75, cx + s, cy + s * 0.5), radius=int(s * 0.3), outline=c, width=w)
+        d.line([(cx - s * 0.5, cy + s * 0.5), (cx - s * 0.55, cy + s * 0.95), (cx - s * 0.05, cy + s * 0.5)],
+               fill=c, width=w)
+    elif name == "search":
+        d.ellipse((cx - s * 0.8, cy - s * 0.8, cx + s * 0.3, cy + s * 0.3), outline=c, width=w)
+        d.line([(cx + s * 0.2, cy + s * 0.2), (cx + s * 0.85, cy + s * 0.85)], fill=c, width=w + 1)
+    elif name == "target":
+        for f in (1, 0.6, 0.22):
+            d.ellipse((cx - s * f, cy - s * f, cx + s * f, cy + s * f), outline=c, width=w)
+    elif name == "monitor":
+        d.rounded_rectangle((cx - s, cy - s * 0.7, cx + s, cy + s * 0.4), radius=int(s * 0.12), outline=c, width=w)
+        d.line([(cx, cy + s * 0.4), (cx, cy + s * 0.75)], fill=c, width=w)
+        d.line([(cx - s * 0.45, cy + s * 0.8), (cx + s * 0.45, cy + s * 0.8)], fill=c, width=w)
+    elif name == "mobile":
+        d.rounded_rectangle((cx - s * 0.5, cy - s * 0.9, cx + s * 0.5, cy + s * 0.9), radius=int(s * 0.2), outline=c,
+                            width=w)
+        d.line([(cx - s * 0.12, cy + s * 0.6), (cx + s * 0.12, cy + s * 0.6)], fill=c, width=w)
+    elif name == "calendar":
+        d.rounded_rectangle((cx - s, cy - s * 0.7, cx + s, cy + s * 0.85), radius=int(s * 0.15), outline=c, width=w)
+        d.line([(cx - s, cy - s * 0.25), (cx + s, cy - s * 0.25)], fill=c, width=w)
+        for dx in (-0.5, 0.5):
+            d.line([(cx + s * dx, cy - s * 0.95), (cx + s * dx, cy - s * 0.5)], fill=c, width=w)
+    elif name == "chart":
+        for k, hgt in enumerate((0.5, 1.0, 0.75)):
+            x0 = cx - s * 0.9 + k * s * 0.65
+            d.rectangle((x0, cy + s * 0.8 - s * 1.5 * hgt, x0 + s * 0.4, cy + s * 0.8), outline=c, width=w)
+    elif name == "mail":
+        d.rounded_rectangle((cx - s, cy - s * 0.65, cx + s, cy + s * 0.65), radius=int(s * 0.12), outline=c, width=w)
+        d.line([(cx - s, cy - s * 0.6), (cx, cy + s * 0.1), (cx + s, cy - s * 0.6)], fill=c, width=w)
+    elif name == "check":
+        d.line([(cx - s * 0.7, cy), (cx - s * 0.15, cy + s * 0.55), (cx + s * 0.8, cy - s * 0.5)], fill=c,
+               width=w + 1)
+    elif name == "heart":
+        d.ellipse((cx - s, cy - s * 0.7, cx, cy + s * 0.2), outline=c, width=w)
+        d.ellipse((cx, cy - s * 0.7, cx + s, cy + s * 0.2), outline=c, width=w)
+        d.line([(cx - s * 0.93, cy - s * 0.05), (cx, cy + s * 0.9), (cx + s * 0.93, cy - s * 0.05)], fill=c, width=w)
+    elif name == "pin":
+        d.ellipse((cx - s * 0.65, cy - s, cx + s * 0.65, cy + s * 0.3), outline=c, width=w)
+        d.line([(cx - s * 0.5, cy), (cx, cy + s), (cx + s * 0.5, cy)], fill=c, width=w)
+        d.ellipse((cx - s * 0.2, cy - s * 0.55, cx + s * 0.2, cy - s * 0.15), outline=c, width=w)
+    elif name == "money":
+        d.ellipse((cx - s, cy - s, cx + s, cy + s), outline=c, width=w)
+        f = ImageFont.load_default(int(s * 1.2))
+        d.text((cx - d.textlength("$", font=f) / 2, cy - s * 0.7), "$", font=f, fill=c)
+    elif name == "users":
+        d.ellipse((cx - s * 0.35, cy - s * 0.9, cx + s * 0.35, cy - s * 0.2), outline=c, width=w)
+        d.arc((cx - s * 0.8, cy - s * 0.05, cx + s * 0.8, cy + s * 1.4), 180, 360, fill=c, width=w)
+    elif name == "megaphone":
+        d.polygon([(cx - s * 0.8, cy - s * 0.3), (cx + s * 0.6, cy - s * 0.85), (cx + s * 0.6, cy + s * 0.85),
+                   (cx - s * 0.8, cy + s * 0.3)], outline=c, width=w)
+    else:  # phone handset
+        pts = [(-0.82, -0.5), (-0.5, -0.86), (-0.12, -0.5), (-0.34, -0.2), (0.2, 0.34), (0.5, 0.12), (0.86, 0.5),
+               (0.5, 0.84), (0.18, 0.84), (-0.82, -0.16)]
+        d.polygon([(cx + px * s, cy + py * s) for px, py in pts], outline=c, width=w)
+
+
+def _number(d, brand, pal, n, cx, cy, r) -> None:
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=pal["accent"])
+    f = _font(brand, "bold", int(r * 0.95))
+    t = str(n)
+    d.text((cx - d.textlength(t, font=f) / 2, cy - r * 0.6), t, font=f, fill=_readable(pal["accent"]))
+
+
+def _check_dot(d, pal, cx, cy, r) -> None:
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=pal["accent"])
+    w = max(3, int(r * 0.2))
+    fg = _readable(pal["accent"])
+    d.line([(cx - r * 0.42, cy + r * 0.02), (cx - r * 0.1, cy + r * 0.34), (cx + r * 0.45, cy - r * 0.3)], fill=fg,
+           width=w)
+
+
+def _split(item: str) -> tuple[str, str]:
+    """'1,460 | clicks from Google Ads' -> ('1,460', 'clicks from Google Ads')."""
+    for sep in ("|", " - ", ": "):
+        if sep in item:
+            a, b = item.split(sep, 1)
+            return a.strip(), b.strip()
+    return item.strip(), ""
+
+
+def _page_parts(page: str) -> tuple[int, int]:
+    try:
+        a, b = (page or "").split("/", 1)
+        return int(a), int(b)
+    except ValueError:
+        return 0, 0
 
 
 # ---------- layouts ----------
+# Each takes (img, brand, **content). Content fields: headline, highlight, subtext, label, tag, items, cta, photo,
+# icon, page ("2/7" inside a carousel, "" for a single post).
 
-def _cover(img, brand, headline, page, highlight="", **_):
-    d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    # gold half-circle on the right with a navy arrow
-    r = w
-    cx = w + r - int(w * 0.17)  # left edge of the circle at ~83% of the width
-    d.ellipse([cx - r, h // 2 - r, cx + r, h // 2 + r], fill=c["accent"])
-    ax, ay = w - 92, h // 2
-    d.line([(ax - 18, ay - 34), (ax + 14, ay), (ax - 18, ay + 34)], fill=c["primary"], width=20, joint="curve")
-    _logo(img, brand, None, 100, 100)
-    pf = _font(brand, "bold", 30)
-    d.text((w - 230, 100), page, font=pf, fill=c["text_on_primary"])
-    font, lines, size = _fit(d, brand, "heavy", headline.upper(), int(w * 0.70), int(h * 0.56), 150, 60, 1.0)
-    block_h = len(lines) * size
-    _draw_lines(d, lines, font, size, 100, max(250, (h - block_h) // 2 + 30), c["accent"], 1.0,
-               mask=highlight_mask(headline, highlight), hl_fill=c["text_on_primary"])  # gold headline: highlight in white
+def _night(img, brand):
+    pal = _palette(brand, "night")
+    img.paste(pal["bg"], (0, 0, img.width, img.height))
+    _background(img, brand)
+    return pal, ImageDraw.Draw(img)
 
 
-def _list(img, brand, headline, label, items, highlight="", **_):
-    d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    pad = 82
-    # chevrons, bottom right
-    for off in (0, 150):
-        d.line([(w - 380 + off, h + 20), (w - 130 + off, h - 230), (w + 120 + off, h + 20)],
-               fill=c["accent"], width=48)
-    _logo(img, brand, w // 2, 0, 52, 0.9)
-    y = 190
+def _ground(img, brand):
+    pal = _palette(brand, "ground")
+    img.paste(pal["bg"], (0, 0, img.width, img.height))
+    return pal, ImageDraw.Draw(img)
+
+
+def _cover(img, brand, headline, highlight="", tag="", page="", **_):
+    """Night cover: the headline in stacked outlined pills, the highlighted line filled, an arrow at the end."""
+    pal, d = _night(img, brand)
+    _corner(d, pal, img.width)
+    _tags(d, brand, pal, M, 96, tag)
+    words = headline.upper().split()
+    for size in range(78, 40, -2):
+        font = _font(brand, "heavy", size)
+        lines = _wrap(d, " ".join(words), font, 640)
+        if len(lines) <= 4:
+            break
+    mask = highlight_mask(" ".join(words), highlight)
+    k, hl_line = 0, None
+    for i, line in enumerate(lines):
+        n = len(line.split())
+        if any(mask[k:k + n]):
+            hl_line = i
+        k += n
+    if hl_line is None:
+        hl_line = 1 if len(lines) > 1 else 0
+    ph = int(size * 1.32)
+    gap = int(size * 0.28)
+    y = int(540 - (len(lines) * (ph + gap)) / 2 + 30)
+    for i, line in enumerate(lines):
+        tw = d.textlength(line, font=font)
+        last = i == len(lines) - 1
+        extra = int(ph * 0.85) if last else 0
+        box = (M, y, M + tw + 56 + extra, y + ph)
+        if i == hl_line:
+            d.rounded_rectangle(box, radius=ph // 2, fill=pal["accent"])
+        else:
+            d.rounded_rectangle(box, radius=ph // 2, outline=pal["text"], width=5)
+        d.text((M + 28, y + (ph - size * 1.2) / 2), line, font=font,
+               fill=_readable(pal["accent"]) if i == hl_line else pal["text"])
+        if last:
+            r = int(ph * 0.3)
+            cx, cy = M + tw + 28 + extra // 2 + 14, y + ph // 2
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=pal["text"])
+            d.line([(cx - r * 0.45, cy), (cx + r * 0.45, cy)], fill=pal["bg"], width=max(3, r // 5))
+            d.line([(cx + r * 0.05, cy - r * 0.4), (cx + r * 0.45, cy), (cx + r * 0.05, cy + r * 0.4)],
+                   fill=pal["bg"], width=max(3, r // 5))
+        y += ph + gap
+    _footer(img, brand, pal, _handle(brand))
+
+
+def _question(img, brand, headline, highlight="", tag="", subtext="", page="", **_):
+    """Night statement or question; highlighted words on an accent pill; a short line under it."""
+    pal, d = _night(img, brand)
+    _corner(d, pal, img.width)
+    _tags(d, brand, pal, M, 96, tag)
+    y = _pill_words(d, brand, pal, headline, highlight, M + 12, 330, 760)
+    if subtext:
+        _text(d, brand, subtext, M, y + 26, 760, 120, 30, 22, pal["body"], "regular", 1.3)
+    _footer(img, brand, pal, _handle(brand), page if _page_parts(page)[0] > 1 else "")
+
+
+def _stat(img, brand, headline, label="", tag="", subtext="", page="", **_):
+    """Night big number: a giant second-accent number (label), what it means (headline), the source (subtext)."""
+    pal, d = _night(img, brand)
+    _corner(d, pal, img.width)
+    _tags(d, brand, pal, M, 96, tag)
+    big = label or headline
+    font, lines, size = _fit(d, brand, "heavy", big, 880, 230, 230, 90, 1.0, max_lines=1)
+    d.text((M - 6, 330), lines[0] if lines else big, font=font, fill=pal["accent2"])
+    y = 330 + int(size * 1.08)
     if label:
-        lf = _font(brand, "bold", 34)
-        tw = d.textlength(label.upper(), font=lf)
-        d.rectangle([pad, y, pad + tw + 28, y + 52], fill=c["accent"])
-        d.text((pad + 14, y + 4), label.upper(), font=lf, fill=c["primary"])
-        y += 70
-    font, lines, size = _fit(d, brand, "heavy", headline, w - 2 * pad, 250, 100, 52, 1.08, max_lines=2)
-    y = _draw_lines(d, lines, font, size, pad, y, c["text_on_primary"], 1.08,
-                   mask=highlight_mask(headline, highlight), hl_fill=c["accent"]) + 26
-    items = (items or [])[:5]
-    if not items:
-        return
-    row_h = min(110, int((h - y - 40) / len(items)) - 16)
-    tile_w = int(row_h * 1.25)
-    box_right = int(w * 0.86)
-    nf = _font(brand, "heavy", int(row_h * 0.62))
-    for i, item in enumerate(items):
-        top = y + i * (row_h + 16)
-        d.rounded_rectangle([pad, top, box_right, top + row_h], radius=8, outline="#C9CED8", width=2,
-                            fill=c["primary"])
-        d.rounded_rectangle([pad, top, pad + tile_w, top + row_h], radius=8, fill=c["accent"])
-        num = f"{i + 1:02d}"
-        d.text((pad + (tile_w - d.textlength(num, font=nf)) / 2, top + row_h * 0.12), num, font=nf, fill=c["primary"])
-        tf, tl, ts = _fit(d, brand, "medium", item, box_right - pad - tile_w - 44, row_h - 16, 42, 24, 1.15, 2)
-        ty = top + (row_h - len(tl) * ts * 1.15) / 2
-        _draw_lines(d, tl, tf, ts, pad + tile_w + 24, ty, c["text_on_primary"], 1.15)
-
-
-def _question(img, brand, headline, highlight="", **_):
-    d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    pad = 70
-    _logo(img, brand, w // 2, 0, 60, 1.0)
-    font, lines, size = _fit(d, brand, "condensed", headline.upper(), w - 2 * pad, int(h * 0.58), 190, 80, 0.98)
-    block_h = len(lines) * size * 0.98
-    y = (h - block_h) / 2 + 40
-    end = _draw_lines(d, lines, font, size, pad, y, c["text_on_primary"], 0.98, "center", w - 2 * pad,
-                     mask=highlight_mask(headline, highlight), hl_fill=c["accent"])
-    last_top = end - int(size * 0.98)
-    bottom = d.textbbox((0, last_top), lines[-1], font=font)[3]  # real bottom of the last line's letters
-    d.line([(w / 2 - 130, bottom + 28), (w / 2 + 130, bottom + 28)], fill=c["text_on_primary"], width=7)
-
-
-def _card(img, brand, headline, subtext, label, **_):
-    d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    _logo(img, brand, w // 2, 0, 46, 1.0)
-    footer = brand.get("show_footer", False)
-    x0, y0, x1, y1 = 108, 185, w - 108, (h - 165 if footer else h - 105)  # more room when there's no footer
-    d.rounded_rectangle([x0, y0, x1, y1], radius=34, fill=c["card"])
-    lf = _font(brand, "regular", 34)
-    d.text((x0 + 70, y0 + 70), "To:", font=lf, fill=c["muted"])
-    d.line([(x0 + 70, y0 + 135), (x1 - 70, y0 + 135)], fill="#C5CAD3", width=2)
-    d.text((x0 + 70, y0 + 160), f"Subject: {label}" if label else "Subject:", font=lf, fill=c["muted"])
-    d.line([(x0 + 70, y0 + 225), (x1 - 70, y0 + 225)], fill="#C5CAD3", width=2)
-    inner = x1 - x0 - 140
-    font, lines, size = _fit(d, brand, "bold", headline, inner, 200, 64, 36, 1.12, max_lines=3)
-    y = _draw_lines(d, lines, font, size, x0 + 70, y0 + 265, c["text_on_card"], 1.12) + 14
+        y = _text(d, brand, headline, M, y, 840, 130, 48, 30, pal["text"], "bold", 1.15)
     if subtext:
-        bf, bl, bs = _fit(d, brand, "regular", subtext, inner, y1 - y - 210, 36, 24, 1.3)
-        y = _draw_lines(d, bl, bf, bs, x0 + 70, y, c["text_on_card"], 1.3) + 26
-    rf = _font(brand, "medium", 28)
-    d.text((x0 + 70, y), "Read more >>>", font=rf, fill=c["link"])
-    d.line([(x0 + 70, y + 36), (x0 + 70 + d.textlength("Read more >>>", font=rf), y + 36)], fill=c["link"], width=2)
-    d.text((x0 + 70, y1 - 150), "Regards,", font=_font(brand, "regular", 32), fill=c["text_on_card"])
-    d.text((x0 + 70, y1 - 105), brand["name"], font=_font(brand, "bold", 38), fill=c["text_on_card"])
-    # notification pill, overlapping the card's top-right corner
-    pf = _font(brand, "medium", 34)
-    text = "New Email Received"
-    pw = int(d.textlength(text, font=pf)) + 140
-    px1, py0 = w - 40, y0 + 60
-    d.rounded_rectangle([px1 - pw, py0, px1, py0 + 92], radius=46, fill=c["accent"])
-    bx, by = px1 - pw + 58, py0 + 46
-    d.pieslice([bx - 20, by - 24, bx + 20, by + 16], 180, 360, fill=c["text_on_primary"])
-    d.rectangle([bx - 20, by - 4, bx + 20, by + 12], fill=c["text_on_primary"])
-    d.ellipse([bx - 7, by + 12, bx + 7, by + 24], fill=c["text_on_primary"])
-    d.ellipse([bx + 8, by - 30, bx + 22, by - 16], fill="#E53935")
-    d.text((px1 - pw + 100, py0 + 20), text, font=pf, fill=c["text_on_primary"])
-    if footer:  # social icons, handle and website, bottom right (off by default: brand.json show_footer)
-        _footer(img, brand)
+        _text(d, brand, subtext, M, y + 14, 840, 90, 28, 20, pal["body"], "regular", 1.3)
+    _footer(img, brand, pal, _site(brand) or _handle(brand), page if _page_parts(page)[0] > 1 else "")
 
 
-# ---------- layouts from the second reference set (canva.link/cxxf44ubfj0sbki) ----------
-
-def _checker(d, x, y, cell, color, rows=6, flip=False):
-    """Diagonal checkerboard band, like the brand's carousel slides."""
-    for r in range(rows):
-        for k in range(4):  # a 4-cell-wide diagonal band, every other cell filled
-            col = r + k if not flip else rows - 1 - r + k
-            if (r + col) % 2 == 0:
-                d.rectangle([x + col * cell, y + r * cell, x + (col + 1) * cell - 1, y + (r + 1) * cell - 1],
-                            fill=color)
-
-
-def _page_circle(d, brand, cx, cy, ring, inner, text_fill, page):
-    d.ellipse([cx - 62, cy - 62, cx + 62, cy + 62], fill=ring)
-    d.ellipse([cx - 46, cy - 46, cx + 46, cy + 46], fill=inner)
-    f = _font(brand, "bold", 34)
-    box = d.textbbox((0, 0), page, font=f)
-    d.text((cx - (box[2] - box[0]) / 2 - box[0], cy - (box[3] - box[1]) / 2 - box[1]), page, font=f, fill=text_fill)
-
-
-def _triangles(d, x, y, color, n=5, size=26):
-    for i in range(n):
-        top = y + i * (size + 8)
-        d.polygon([(x + size / 2, top), (x + size, top + size), (x, top + size)], fill=color)
-
-
-def _spaced(d, text, font, cx, y, fill, tracking):
-    widths = [d.textlength(ch, font=font) for ch in text]
-    total = sum(widths) + tracking * (len(text) - 1)
-    x = cx - total / 2
-    for ch, cw in zip(text, widths):
-        d.text((x, y), ch, font=font, fill=fill)
-        x += cw + tracking
-    return total
-
-
-def _stat(img, brand, headline, label, subtext, highlight="", **_):
-    """Headline, then a giant gold number or word (label) with a spaced word (subtext) across it."""
-    d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    _logo(img, brand, w // 2, 0, 60, 1.0)
-    font, lines, size = _fit(d, brand, "heavy", headline, w - 180, 250, 92, 48, 1.1, max_lines=3)
-    y = _draw_lines(d, lines, font, size, 90, 210, c["text_on_primary"], 1.1, "center", w - 180,
-                    mask=highlight_mask(headline, highlight), hl_fill=c["accent"])
-    big = (label or "").upper() or "?"
-    top = max(y + 40, 520)
-    bf, _, bs = _fit(d, brand, "heavy", big, w - 200, h - top - 90, 460, 120, 1.0, max_lines=1)
-    box = d.textbbox((0, 0), big, font=bf)
-    bx = (w - (box[2] - box[0])) / 2 - box[0]
-    d.text((bx, top - box[1]), big, font=bf, fill=c["accent"])
-    bottom = top + box[3] - box[1]
-    if subtext:
-        sf = _font(brand, "regular", 58)
-        mid = top + (bottom - top) * 0.42
-        word = subtext.upper()
-        total = sum(d.textlength(ch, font=sf) for ch in word) + 14 * (len(word) - 1)
-        d.rectangle([w / 2 - total / 2 - 26, mid - 12, w / 2 + total / 2 + 26, mid + 78], fill=c["primary"])
-        _spaced(d, word, sf, w / 2, mid, c["text_on_primary"], 14)
-    d.line([(110, bottom + 30), (w - 110, bottom + 30)], fill=c["text_on_primary"], width=6)
-
-
-def _banner(img, brand, headline, highlight="", **_):
-    """Big uppercase headline; the highlighted words (or the middle line) sit on a gold bar in navy."""
-    d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    pad = 110
-    _triangles(d, 46, 36, c["accent"])
-    _triangles(d, w - 76, h - 196, c["accent"])
-    _logo(img, brand, w // 2, 0, 60, 1.0)
-    text = headline.upper()
-    font, lines, size = _fit(d, brand, "heavy", text, w - 2 * pad - 30, int(h * 0.6), 150, 60, 1.25, max_lines=4)
-    mask = highlight_mask(headline, highlight)
-    if not any(mask) and len(lines) >= 2:  # no highlight chosen: bar the middle line, like the reference
-        mid = len(lines) // 2 if len(lines) > 2 else 1
-        start = sum(len(l.split()) for l in lines[:mid])
-        mask = [start <= i < start + len(lines[mid].split()) for i in range(len(text.split()))]
-    step = int(size * 1.25)
-    y = (h - len(lines) * step) / 2 + 60
-    k = 0
+def _myth(img, brand, headline, subtext="", tag="", label="", page="", **_):
+    """Night myth vs fact: the myth struck through (subtext), the fact underneath (headline)."""
+    pal, d = _night(img, brand)
+    _corner(d, pal, img.width)
+    _tags(d, brand, pal, M, 96, tag or "Myth vs fact")
+    y = 390
+    myth = subtext or "Common belief"
+    d.text((M, y), "Myth", font=_font(brand, "bold", 28), fill=pal["faint"])
+    y += 50
+    font, lines, size = _fit(d, brand, "bold", myth, 820, 150, 56, 32, 1.12)
     for line in lines:
-        words = line.split()
-        flags = mask[k:k + len(words)]
-        xs = [pad + d.textlength(" ".join(words[:j]) + (" " if j else ""), font=font) for j in range(len(words))]
-        if any(flags):
-            first = flags.index(True)
-            last = len(flags) - 1 - flags[::-1].index(True)
-            x0 = xs[first] - 18
-            x1 = xs[last] + d.textlength(words[last], font=font) + 18
-            box = d.textbbox((0, y), "H", font=font)
-            d.rectangle([x0, box[1] - size * 0.16, x1, box[3] + size * 0.16], fill=c["accent"])
-        for j, word in enumerate(words):
-            d.text((xs[j], y), word, font=font, fill=c["primary"] if flags[j] else c["text_on_primary"])
-        k += len(words)
-        y += step
+        d.text((M, y), line, font=font, fill=pal["faint"])
+        lw = d.textlength(line, font=font)
+        d.line([(M, y + size * 0.62), (M + lw, y + size * 0.62)], fill=pal["faint"], width=max(3, size // 14))
+        y += int(size * 1.12)
+    y += 40
+    d.text((M, y), label or "Fact", font=_font(brand, "bold", 28), fill=pal["accent2"])
+    _text(d, brand, headline, M, y + 50, 820, 230, 64, 36, pal["text"], "bold", 1.1)
+    _footer(img, brand, pal, _handle(brand), page if _page_parts(page)[0] > 1 else "")
 
 
-def _quote(img, brand, headline, label, highlight="", **_):
-    """The quote (headline) inside an open gold frame, with the author (label) below it."""
+def _quote(img, brand, headline, label="", page="", **_):
+    """Ground quote: accent circle with a quote mark, the quote, a short accent line and the author."""
+    pal, d = _ground(img, brand)
+    d.ellipse((M, 96, M + 120, 216), fill=pal["accent"])
+    qf = _font(brand, "heavy", 96)
+    d.text((M + 60 - d.textlength("\u201c", font=qf) / 2, 112), "\u201c", font=qf, fill=_readable(pal["accent"]))
+    font, lines, size = _fit(d, brand, "bold", headline, 860, 420, 70, 36, 1.12)
+    y = int(560 - len(lines) * size * 1.12 / 2)
+    _draw_lines(d, lines, font, size, M, y, pal["text"], 1.12)
+    d.rectangle((M, 834, M + 90, 840), fill=pal["accent"])
+    if label:
+        d.text((M, 868), label, font=_font(brand, "regular", 28), fill=pal["body"])
+    _footer(img, brand, pal, _handle(brand), page if _page_parts(page)[0] > 1 else "")
+
+
+def _step(img, brand, headline, subtext="", label="", icon="", page="", **_):
+    """Ground step slide: accent number circle, headline, body text, a line icon above the footer."""
+    pal, d = _ground(img, brand)
+    i, _n = _page_parts(page)
+    num = label or (str(i - 1) if i > 1 else "1")
+    _number(d, brand, pal, num, M + 32, 128, 32)
+    y = _text(d, brand, headline, M, 196, 860, 220, 62, 38, pal["text"], "bold", 1.08)
+    _text(d, brand, subtext, M, y + 22, 760, 260, 32, 24, pal["body"], "regular", 1.38)
+    _icon(d, icon or pick_icon(headline + " " + subtext, i), M + 50, 850, 50, pal)
+    _footer(img, brand, pal, _handle(brand), page)
+
+
+def _point(img, brand, headline, subtext="", tag="", page="", **_):
+    """Ground point slide: a tag, headline and body text."""
+    pal, d = _ground(img, brand)
+    _tags(d, brand, pal, M, 96, tag)
+    y = _text(d, brand, headline, M, 300 if tag else 260, 860, 240, 64, 38, pal["text"], "bold", 1.08)
+    _text(d, brand, subtext, M, y + 24, 780, 280, 32, 24, pal["body"], "regular", 1.38)
+    _footer(img, brand, pal, _handle(brand), page)
+
+
+def _checklist(img, brand, headline, items=None, tag="", subtext="", page="", **_):
+    """Ground checklist: tag, headline, a white card with checked rows, a footnote."""
+    pal, d = _ground(img, brand)
+    _tags(d, brand, pal, M, 96, tag)
+    y = _text(d, brand, headline, M, 216 if tag else 150, 860, 170, 60, 36, pal["text"], "bold", 1.1)
+    rows = [i for i in (items or []) if str(i).strip()][:6] or [headline]
+    row_h = min(86, int(470 / len(rows)))
+    top = y + 34
+    d.rounded_rectangle((M, top, 1080 - M, top + row_h * len(rows) + 56), radius=28, fill=pal["panel"])
+    font = _font(brand, "regular", 32)
+    for k, row in enumerate(rows):
+        cy = top + 28 + row_h * k + row_h // 2
+        _check_dot(d, pal, M + 68, cy, 26)
+        f, lines, s = _fit(d, brand, "regular", row, 700, row_h - 10, 32, 22, 1.15, max_lines=2)
+        ty = cy - len(lines) * s * 1.15 / 2
+        _draw_lines(d, lines, f, s, M + 116, ty, pal["text"], 1.15)
+    if subtext:
+        _text(d, brand, subtext, M, top + row_h * len(rows) + 90, 860, 80, 28, 20, pal["body"], "regular", 1.3)
+    _footer(img, brand, pal, _handle(brand), page)
+
+
+def _list(img, brand, headline, items=None, tag="", subtext="", label="", page="", **_):
+    """Ground numbered list: tag, headline, rows with accent number circles."""
+    pal, d = _ground(img, brand)
+    _tags(d, brand, pal, M, 96, tag or label)
+    y = _text(d, brand, headline, M, 216 if (tag or label) else 150, 860, 200, 62, 36, pal["text"], "bold", 1.1)
+    rows = [i for i in (items or []) if str(i).strip()][:6] or [headline]
+    row_h = min(110, int(520 / len(rows)))
+    for k, row in enumerate(rows):
+        cy = y + 50 + row_h * k + row_h // 2
+        _number(d, brand, pal, k + 1, M + 34, cy, 34)
+        f, lines, s = _fit(d, brand, "regular", row, 760, row_h - 12, 34, 22, 1.15, max_lines=2)
+        _draw_lines(d, lines, f, s, M + 96, cy - len(lines) * s * 1.15 / 2, pal["text"], 1.15)
+    if subtext:
+        _text(d, brand, subtext, M, min(880, y + 70 + row_h * len(rows)), 860, 60, 28, 20, pal["body"], "regular")
+    _footer(img, brand, pal, _handle(brand), page)
+
+
+def _stats(img, brand, headline, items=None, tag="", subtext="", page="", **_):
+    """Ground results: tag, headline, up to three stat cards ("1,460 | clicks from Google Ads"), a footnote."""
+    pal, d = _ground(img, brand)
+    _tags(d, brand, pal, M, 96, tag)
+    _text(d, brand, headline, M, 216 if tag else 150, 860, 170, 62, 36, pal["text"], "bold", 1.1)
+    rows = [_split(i) for i in (items or []) if str(i).strip()][:3] or [(headline, "")]
+    n = len(rows)
+    gap = 22
+    cw = (1080 - 2 * M - gap * (n - 1)) // n
+    top, ch = 470, 236
+    night = brand["colors"]["primary"]
+    for k, (num, desc) in enumerate(rows):
+        x0 = M + k * (cw + gap)
+        fill = pal["accent"] if k == 1 else night
+        fg = _readable(fill)
+        d.rounded_rectangle((x0, top, x0 + cw, top + ch), radius=24, fill=fill)
+        f, lines, s = _fit(d, brand, "heavy", num, cw - 50, 80, 66, 30, 1.0, max_lines=1)
+        d.text((x0 + 26, top + 26), lines[0] if lines else num, font=f, fill=fg)
+        _text(d, brand, desc, x0 + 26, top + 40 + int(s * 1.05), cw - 50, ch - 70 - s, 28, 18, fg, "medium", 1.15)
+    if subtext:
+        dy = top + ch + 46
+        d.ellipse((M, dy + 8, M + 16, dy + 24), fill=pal["accent2"])
+        _text(d, brand, subtext, M + 30, dy, 820, 70, 26, 18, pal["body"], "regular")
+    _footer(img, brand, pal, _site(brand) or _handle(brand), page)
+
+
+def _grid(img, brand, headline, items=None, tag="", page="", **_):
+    """Ground grid: headline and up to four white cards ("Title | short text"), each with a line icon."""
+    pal, d = _ground(img, brand)
+    _tags(d, brand, pal, M, 80, tag)
+    y = _text(d, brand, headline, M, 160 if tag else 110, 860, 150, 58, 34, pal["text"], "bold", 1.08)
+    rows = [_split(i) for i in (items or []) if str(i).strip()][:4] or [(headline, "")]
+    cols = 2 if len(rows) > 1 else 1
+    nrows = (len(rows) + 1) // 2 if cols == 2 else 1
+    gap = 24
+    top = y + 34
+    cw = (1080 - 2 * M - gap * (cols - 1)) // cols
+    ch = min(360, (930 - top - gap * (nrows - 1)) // nrows)
+    for k, (title, body) in enumerate(rows):
+        x0 = M + (k % cols) * (cw + gap)
+        y0 = top + (k // cols) * (ch + gap)
+        d.rounded_rectangle((x0, y0, x0 + cw, y0 + ch), radius=26, fill=pal["panel"])
+        _icon(d, pick_icon(title + " " + body, k), x0 + 66, y0 + 66, 32, pal)
+        ty = _text(d, brand, title, x0 + 34, y0 + 120, cw - 68, 90, 36, 24, pal["text"], "bold", 1.08)
+        _text(d, brand, body, x0 + 34, ty + 10, cw - 68, y0 + ch - ty - 26, 26, 18, pal["body"], "regular", 1.3)
+    _footer(img, brand, pal, _site(brand) or _handle(brand), page)
+
+
+def _cta(img, brand, headline, subtext="", cta="", page="", **_):
+    """Accent call to action: big headline, a line of text and a white button."""
+    pal = _palette(brand, "accent")
+    img.paste(pal["bg"], (0, 0, img.width, img.height))
+    d = ImageDraw.Draw(img)
+    font, lines, size = _fit(d, brand, "bold", headline, 860, 230, 70, 40, 1.08)
+    y = int(440 - len(lines) * size * 1.08 / 2)
+    y = _draw_lines(d, lines, font, size, M, y, pal["text"], 1.08)
+    if subtext:
+        y = _text(d, brand, subtext, M, y + 18, 760, 130, 30, 22, _mix(pal["text"], pal["bg"], 0.15), "regular", 1.35)
+    button = cta or "Book a free 30-minute call"
+    bf = _font(brand, "bold", 30)
+    bw = d.textlength(button, font=bf) + 70
+    d.rounded_rectangle((M, y + 36, M + bw, y + 116), radius=40, fill=pal["text"])
+    d.text((M + 35, y + 56), button, font=bf, fill=pal["bg"] if _is_dark(pal["bg"]) else brand["colors"]["primary"])
+    pal_footer = {**pal, "dark": _is_dark(pal["bg"]), "body": _mix(pal["text"], pal["bg"], 0.15)}
+    _footer(img, brand, pal_footer, _site(brand) or _handle(brand))
+
+
+# ---------- photo layouts ----------
+
+def _photo_img(brand: dict, photo: str) -> Image.Image | None:
+    if not photo:
+        return None
+    p = Path(photo)
+    if not p.is_absolute():
+        p = Path(brand.get("photos_dir") or "") / photo
+    try:
+        return Image.open(p) if p.is_file() else None
+    except OSError:
+        return None
+
+
+def _photo_or_placeholder(img, brand, box, photo, radius=0) -> None:
+    pic = _photo_img(brand, photo)
+    if pic:
+        _paste_cover(img, pic, box, radius)
+        return
     d = ImageDraw.Draw(img)
     c = brand["colors"]
-    w, h = img.size
-    _logo(img, brand, w // 2, 0, 70, 1.0)
-    x0, y0, x1, y1 = 40, 330, w - 110, 760
-    d.rounded_rectangle([x0, y0, x1, y1], radius=34, outline=c["accent"], width=14)
-    d.rectangle([x0 - 10, y0 + 40, x0 + 20, y1 + 10], fill=c["primary"])  # open on the left...
-    d.rectangle([x0 - 10, y1 - 20, int(w * 0.52), y1 + 20], fill=c["primary"])  # ...and bottom-left
-    quote = headline.strip().strip('"\u201c\u201d')
-    quote = f"\u201c{quote}\u201d"
-    inner = x1 - x0 - 140
-    font, lines, size = _fit(d, brand, "medium", quote, inner, y1 - y0 - 190, 52, 28, 1.35)
-    block = len(lines) * size * 1.35
-    y = y0 + (y1 - y0 - block - (70 if label else 0)) / 2
-    y = _draw_lines(d, lines, font, size, x0 + 70, y, c["text_on_primary"], 1.35, "center", inner,
-                    mask=highlight_mask(quote, highlight), hl_fill=c["accent"])
-    if label:
-        af = _font(brand, "bold", 40)
-        d.text((x0 + 70 + (inner - d.textlength(label, font=af)) / 2, y + 30), label, font=af,
-               fill=c["text_on_primary"])
+    d.rounded_rectangle(box, radius=radius or 0, fill=_mix(c["primary"], c["accent"], 0.35))
+    cx, cy = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+    d.rounded_rectangle((cx - 60, cy - 44, cx + 60, cy + 44), radius=12, outline="#FFFFFF", width=5)
+    d.ellipse((cx - 22, cy - 22, cx + 22, cy + 22), outline="#FFFFFF", width=5)
 
 
-def _tip(img, brand, headline, label, page, **_):
-    """Carousel inner slide: gold background, navy body text, page circle and a checker pattern."""
+def _photo(img, brand, headline, photo="", tag="", subtext="", cta="", page="", **_):
+    """Full photo with a dark rounded panel at the bottom: tags, headline, optional line and button, footer."""
+    _photo_or_placeholder(img, brand, (0, 0, img.width, img.height), photo)
+    pal = _palette(brand, "night")
     d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    d.rectangle([0, 0, w, h], fill=c["accent"])
-    _page_circle(d, brand, w - 120, 120, c["primary"], c["accent"], c["primary"], page)
-    flip = int(re.sub(r"\D", "", page) or 0) % 2 == 0
-    if flip:
-        _checker(d, 70, 90, 34, c["primary"])
-    else:
-        _checker(d, 0, h - 220, 34, c["primary"], flip=True)
-    pad, max_w = 110, int(w * 0.68)
-    y_top, y_bot = 300, h - 260
-    if label:
-        lf, ll, ls = _fit(d, brand, "heavy", label.upper(), max_w, 200, 72, 40, 1.05, max_lines=2)
-    font, lines, size = _fit(d, brand, "medium", headline, max_w, y_bot - y_top - (220 if label else 0), 64, 34, 1.3)
-    block = len(lines) * size * 1.3 + ((len(ll) * ls * 1.05 + 30) if label else 0)
-    y = y_top + (y_bot - y_top - block) / 2
-    if label:
-        y = _draw_lines(d, ll, lf, ls, pad, y, c["primary"], 1.05) + 30
-    _draw_lines(d, lines, font, size, pad, y, c["primary"], 1.3)
+    lines_h = 0
+    font, lines, size = _fit(d, brand, "bold", headline, 820, 150, 60, 38, 1.08)
+    lines_h = len(lines) * int(size * 1.08)
+    h = 60 + (76 if tag else 0) + lines_h + (60 if subtext else 0) + (100 if cta else 0) + 150
+    top = 1032 - h
+    d.rounded_rectangle((48, top, 1032, 1032), radius=34, fill=pal["bg"])
+    d.ellipse((892, top - 40, 972, top + 40), fill=pal["accent2"])
+    y = top + 54
+    if tag:
+        _tags(d, brand, pal, M, y, tag)
+        y += 80
+    y = _draw_lines(d, lines, font, size, M, y, pal["text"], 1.08)
+    if subtext:
+        y = _text(d, brand, subtext, M, y + 14, 800, 60, 28, 20, pal["body"], "regular") + 4
+    if cta:
+        bf = _font(brand, "bold", 28)
+        bw = d.textlength(cta, font=bf) + 64
+        d.rounded_rectangle((M, y + 22, M + bw, y + 96), radius=37, fill=pal["accent"])
+        d.text((M + 32, y + 40), cta, font=bf, fill=_readable(pal["accent"]))
+    d2 = ImageDraw.Draw(img)
+    _logo(img, brand, M, 1032 - 70, True, 58)
+    right = _handle(brand)
+    f = _font(brand, "medium", 26)
+    d2.text((1032 - 48 - d2.textlength(right, font=f), 1032 - 84), right, font=f, fill=pal["body"])
 
 
-def _cta(img, brand, headline, page, highlight="", **_):
-    """Closing slide: big gold uppercase call to action on navy, page circle, checker pattern."""
+def _photo_split(img, brand, headline, photo="", tag="", items=None, subtext="", cta="", page="", **_):
+    """Light page: text on the left (tag, headline, checked rows, button), the photo in a tall card on the right."""
+    pal = _palette(brand, "ground")
+    img.paste(_mix(pal["bg"], "#FFFFFF", 0.6), (0, 0, img.width, img.height))
     d = ImageDraw.Draw(img)
-    c = brand["colors"]
-    w, h = img.size
-    _page_circle(d, brand, w - 120, 120, c["accent"], c["primary"], c["text_on_primary"], page)
-    _checker(d, w - 250, h - 230, 34, c["accent"])
-    text = headline.upper()
-    font, lines, size = _fit(d, brand, "heavy", text, int(w * 0.76), int(h * 0.5), 120, 56, 1.05, max_lines=4)
-    y = (h - len(lines) * size * 1.05) / 2
-    _draw_lines(d, lines, font, size, 110, y, c["accent"], 1.05, mask=highlight_mask(headline, highlight),
-                hl_fill=c["text_on_primary"])
+    _photo_or_placeholder(img, brand, (584, 40, 1040, 1040), photo, 40)
+    d.ellipse((654, 890, 734, 970), fill=pal["accent2"])
+    _tags(d, brand, pal, M, 86, tag, size=24)
+    y = _text(d, brand, headline, M, 176 if tag else 120, 460, 220, 58, 34, pal["text"], "bold", 1.06)
+    rows = [i for i in (items or []) if str(i).strip()][:4]
+    y += 28
+    for row in rows:
+        _check_dot(d, pal, M + 22, y + 22, 22)
+        f, lines, s = _fit(d, brand, "regular", row, 390, 80, 28, 20, 1.2, max_lines=2)
+        _draw_lines(d, lines, f, s, M + 66, y + 4, pal["text"], 1.2)
+        y += max(64, int(len(lines) * s * 1.2) + 28)
+    if subtext and not rows:
+        _text(d, brand, subtext, M, y, 440, 200, 30, 22, pal["body"], "regular", 1.35)
+    if cta:
+        bf = _font(brand, "bold", 26)
+        bw = d.textlength(cta, font=bf) + 60
+        d.rounded_rectangle((M, 836, M + bw, 914), radius=39, fill=pal["accent"])
+        d.text((M + 30, 857), cta, font=bf, fill=_readable(pal["accent"]))
+    _logo(img, brand, M, 985, False, 58)
 
 
-_RENDER = {"cover": _cover, "list": _list, "question": _question, "card": _card,
-           "stat": _stat, "banner": _banner, "quote": _quote, "tip": _tip, "cta": _cta}
+def _photo_top(img, brand, headline, photo="", tag="", subtext="", items=None, page="", **_):
+    """Light page: the photo across the top, headline below, then body text or a numbered list."""
+    pal = _palette(brand, "ground")
+    img.paste("#FFFFFF", (0, 0, img.width, img.height))
+    d = ImageDraw.Draw(img)
+    _photo_or_placeholder(img, brand, (0, 0, img.width, 520), photo)
+    d.ellipse((1080 - 196, 480, 1080 - 116, 560), fill=pal["accent2"])
+    if tag:
+        _tag(d, brand, {**pal, "tag_bg": "#FFFFFF"}, 76, 76, tag, size=26)
+    y = _text(d, brand, headline, M, 600, 880, 150, 60, 36, pal["text"], "bold", 1.08)
+    rows = [i for i in (items or []) if str(i).strip()][:3]
+    if rows:
+        row_h = min(90, (920 - y - 20) // len(rows))
+        for k, row in enumerate(rows):
+            cy = y + 20 + row_h * k + row_h // 2
+            _number(d, brand, pal, k + 1, M + 30, cy, 30)
+            f, lines, s = _fit(d, brand, "regular", row, 780, row_h - 10, 30, 20, 1.15, max_lines=2)
+            _draw_lines(d, lines, f, s, M + 84, cy - len(lines) * s * 1.15 / 2, pal["text"], 1.15)
+    elif subtext:
+        _text(d, brand, subtext, M, y + 14, 860, 140, 30, 22, pal["body"], "regular", 1.35)
+    _footer(img, brand, {**pal, "bg": "#FFFFFF"}, _site(brand) or _handle(brand), page)
+
+
+_RENDER = {"cover": _cover, "question": _question, "stat": _stat, "myth": _myth, "quote": _quote,
+           "step": _step, "point": _point, "checklist": _checklist, "list": _list, "stats": _stats, "grid": _grid,
+           "cta": _cta, "photo": _photo, "photo_split": _photo_split, "photo_top": _photo_top}
+PHOTO_LAYOUTS = ["photo", "photo_split", "photo_top"]
+# which fields each layout uses, with the editor's label for each
+LAYOUT_FIELDS = {
+    "cover": {"tag": "Small tag (e.g. Swipe for 5 fixes \u2192)", "headline": "Headline", "highlight": "Line to fill"},
+    "question": {"tag": "Tag", "headline": "Headline", "highlight": "Words on the pill", "subtext": "Line under it"},
+    "stat": {"tag": "Tag (where the number is from)", "label": "Big number", "headline": "What it means",
+             "subtext": "Source"},
+    "myth": {"tag": "Tag", "subtext": "Myth (struck through)", "headline": "Fact"},
+    "quote": {"headline": "Quote", "label": "Who said it"},
+    "step": {"headline": "Step", "subtext": "Short explanation", "label": "Number (automatic in carousels)",
+             "icon": "Icon"},
+    "point": {"tag": "Tag", "headline": "Headline", "subtext": "Short explanation"},
+    "checklist": {"tag": "Tag", "headline": "Headline", "items": "Checked rows", "subtext": "Footnote"},
+    "list": {"tag": "Tag", "headline": "Headline", "items": "Numbered rows", "subtext": "Footnote"},
+    "stats": {"tag": "Tag", "headline": "Headline", "items": "Stat cards (number | what it is)", "subtext": "Source"},
+    "grid": {"tag": "Tag", "headline": "Headline", "items": "Cards (title | short text)"},
+    "cta": {"headline": "Headline", "subtext": "Line of text", "cta": "Button text"},
+    "photo": {"photo": "Photo", "tag": "Tags (two: separate with a comma)", "headline": "Headline",
+              "subtext": "Line of text", "cta": "Button text"},
+    "photo_split": {"photo": "Photo", "tag": "Tag", "headline": "Headline", "items": "Checked rows",
+                    "cta": "Button text"},
+    "photo_top": {"photo": "Photo", "tag": "Tag", "headline": "Headline", "subtext": "Line of text",
+                  "items": "Numbered rows (instead of the line)"},
+}
+# names used before this design system (old drafts keep working)
+_ALIASES = {"card": "point", "banner": "question", "tip": "step"}
 
 
 # ---------- layouts learned from the person's own designs (templates.py) ----------
 
 MY_PREFIX = "my:"
-_ROLE_COLORS = {"background": "primary", "accent": "accent", "text": "text_on_primary", "card": "card",
+_ROLE_COLORS = {"background": "primary", "accent": "accent", "accent2": "accent2", "text": "text_on_primary", "card": "card",
                 "card_text": "text_on_card", "muted": "muted"}
 
 
@@ -655,19 +1041,28 @@ def all_layouts(brand: dict | None = None) -> list[str]:
     return list(my_layouts(brand or {})) + LAYOUTS
 
 
+LAYOUT_NAMES = {"cover": "Cover (pill headline)", "question": "Statement / question", "stat": "Big number",
+                "myth": "Myth vs fact", "quote": "Quote", "step": "Numbered step", "point": "Point",
+                "checklist": "Checklist", "list": "Numbered list", "stats": "Three stats", "grid": "Four cards",
+                "cta": "Call to action", "photo": "Photo with text panel", "photo_split": "Photo beside text",
+                "photo_top": "Photo on top"}
+
+
 def layout_label(brand: dict | None, layout: str) -> str:
     t = my_layouts(brand or {}).get(layout)
-    return f"★ {t['name']}" if t else layout.capitalize()
+    return f"★ {t['name']}" if t else LAYOUT_NAMES.get(layout, layout.replace("_", " ").capitalize())
 
 
 def make_post_graphic(headline: str, subtext: str = "", platform: str = "linkedin", style: str | None = None,
                       filename: str | None = None, layout: str | None = None, label: str = "",
-                      items: list[str] | None = None, page: str = "01", highlight: str = "",
-                      out_dir: Path | None = None, brand: dict | None = None, cta: str = "") -> Path:
+                      items: list[str] | None = None, page: str = "", highlight: str = "",
+                      out_dir: Path | None = None, brand: dict | None = None, cta: str = "", tag: str = "",
+                      photo: str = "", icon: str = "") -> Path:
     """Render a post image in one of the brand layouts and return its path (in data/exports/).
     `highlight`: words of the headline to draw in the highlight color (gold; white on the gold cover headline)."""
     brand = brand or load_brand()
     layout = layout or _OLD_STYLES.get(style or "", None) or ("list" if items else "question")
+    layout = _ALIASES.get(layout, layout)
     mine = my_layouts(brand)
     if layout in mine:
         img = render_template(mine[layout], {"headline": headline, "highlight": highlight, "subtext": subtext,
@@ -675,9 +1070,8 @@ def make_post_graphic(headline: str, subtext: str = "", platform: str = "linkedi
                               brand, brand.get("templates_dir"))
     elif layout in _RENDER:
         img = Image.new("RGB", SIZES.get(platform, SIZE), brand["colors"]["primary"])
-        _background(img, brand)
         _RENDER[layout](img, brand, headline=headline, subtext=subtext, label=label, items=items, page=page,
-                        highlight=highlight)
+                        highlight=highlight, cta=cta, tag=tag, photo=photo, icon=icon)
     else:
         raise ValueError(f"layout must be one of {all_layouts(brand)}")
     out_dir = Path(out_dir or EXPORT_DIR)
@@ -696,7 +1090,7 @@ def make_post_graphic(headline: str, subtext: str = "", platform: str = "linkedi
 # stat, quote...) slides, then a cta slide. Page numbers are added automatically.
 
 CAROUSEL_MIN, CAROUSEL_MAX = 2, 10
-_SLIDE_KEYS = ("layout", "headline", "subtext", "label", "items", "highlight", "cta")
+_SLIDE_KEYS = ("layout", "headline", "subtext", "label", "items", "highlight", "cta", "tag", "photo", "icon")
 
 
 def is_carousel(spec: dict | None) -> bool:
@@ -709,14 +1103,14 @@ def clean_slides(slides: list[dict], brand: dict | None = None) -> list[dict]:
     valid = all_layouts(brand)
     for i, s in enumerate(slides or [], start=1):
         s = {k: s.get(k) for k in _SLIDE_KEYS if s.get(k) not in (None, "", [])}
+        if s.get("layout") in _ALIASES:
+            s["layout"] = _ALIASES[s["layout"]]
         if s.get("layout") not in valid:
             raise ValueError(f"Slide {i}: layout must be one of {', '.join(valid)}.")
         if not str(s.get("headline", "")).strip():
             raise ValueError(f"Slide {i} needs a headline.")
-        if s["layout"] == "list" and not s.get("items"):
-            raise ValueError(f"Slide {i} uses the list layout and needs items.")
-        if s["layout"] == "stat" and not s.get("label"):
-            raise ValueError(f"Slide {i} uses the stat layout and needs a label (the big number).")
+        if s["layout"] in ("list", "checklist", "stats", "grid") and not s.get("items"):
+            raise ValueError(f"Slide {i} uses the {s['layout']} layout and needs items.")
         out.append(s)
     if not CAROUSEL_MIN <= len(out) <= CAROUSEL_MAX:
         raise ValueError(f"A carousel needs {CAROUSEL_MIN} to {CAROUSEL_MAX} slides.")
@@ -728,7 +1122,7 @@ def make_carousel(slides: list[dict], platform: str = "linkedin", out_dir: Path 
     """Render every slide (pages 01, 02, ...) and return the image paths in order."""
     slides = clean_slides(slides, brand)
     stamp = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
-    return [make_post_graphic(platform=platform, page=f"{i:02d}", filename=f"{stamp}-carousel-{i:02d}.png",
+    return [make_post_graphic(platform=platform, page=f"{i}/{len(slides)}", filename=f"{stamp}-carousel-{i:02d}.png",
                               out_dir=out_dir, brand=brand, **s)
             for i, s in enumerate(slides, start=1)]
 

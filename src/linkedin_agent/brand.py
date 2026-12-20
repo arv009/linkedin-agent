@@ -22,25 +22,37 @@ GUIDE_TYPES = ["pdf", "txt", "md", "docx"]
 MAX_REFERENCES = 20
 
 LAYOUT_NOTES = {
-    "cover": "Carousel cover: huge accent-colored uppercase headline, page number, accent half-circle with an arrow. "
-             "First slide of a how-to or tips post.",
-    "list": "Numbered list: accent label tag, bold headline, 3-5 numbered rows. Tips, steps, checklists.",
-    "question": "Question/statement: tall condensed uppercase headline with an underline. Hooks and questions.",
-    "card": "Story card: light card with headline, short body and an accent pill. Story-style posts.",
-    "stat": "Big number: headline above a giant accent number or short word (label) with a small spaced word "
-            "(subtext). Myths, numbers, results.",
-    "banner": "Bold statement: big uppercase headline with the highlighted words on an accent bar. Hooks and polls.",
-    "quote": "Quote inside an open accent frame, author (label) underneath. Quotes and testimonials.",
-    "tip": "Carousel inner slide: accent background, body text with an optional bold title (label). One tip or step.",
-    "cta": "Closing slide: big accent call to action, e.g. 'Save this post'. Last slide or a call to action.",
-    "carousel": "Several slides in one post (cover, one tip slide per point, cta last). LinkedIn shows it as a "
-                "swipeable document. How-tos and step lists.",
+    "cover": "Dark carousel cover: the headline (3-8 words) in stacked pills, the highlighted words' line filled, an "
+             "arrow at the end. tag: small pill like 'Swipe for 5 fixes \u2192'.",
+    "question": "Dark statement or question; highlight = words shown on an accent pill; subtext = one short line "
+                "(e.g. 'Swipe \u2192 it depends on one thing.'); tag: topic pill. Hooks and carousel covers.",
+    "stat": "Dark big result: label = the number (e.g. '+390%'), headline = what it means, subtext = the source. "
+            "Only real numbers.",
+    "myth": "Dark myth vs fact: subtext = the myth (struck through), headline = the fact.",
+    "quote": "Light quote: headline = the quote, label = who said it.",
+    "step": "Light carousel step: number circle (automatic), headline = the step, subtext = 1-2 sentences, "
+            "icon optional (phone, clock, cursor, star, chat, search, target, monitor, mobile, calendar, chart, mail).",
+    "point": "Light carousel point: tag, headline, subtext. One idea per slide.",
+    "checklist": "Light checklist: tag, headline, items = 3-5 checked rows, subtext = footnote.",
+    "list": "Light numbered list: tag, headline, items = 3-5 rows.",
+    "stats": "Light results: tag, headline, items = up to 3 'number | what it is' rows, subtext = source.",
+    "grid": "Light cards: headline, items = up to 4 'Title | one short sentence' rows (services, options).",
+    "cta": "Accent call to action: headline, subtext, cta = button text (e.g. 'Book a free 30-minute call'). "
+           "Last slide of a carousel or a call-to-action post.",
+    "photo": "A photo with a dark panel: photo = a file from the photo library, tag, headline, optional subtext "
+             "and cta button.",
+    "photo_split": "Text left, photo right: photo, tag, headline, items = up to 3 checked rows, cta button.",
+    "photo_top": "Photo on top: photo, tag, headline, subtext or items (up to 3 numbered rows).",
+    "carousel": "Several slides in one post: usually a cover (or question), step or point slides, and a cta slide "
+                "last. LinkedIn shows it as a swipeable document.",
 }
 
-DEFAULT_COLORS = {"primary": "#0B1F3A", "accent": "#4F8EF7", "card": "#F1F5F9", "text_on_primary": "#FFFFFF",
-                  "text_on_card": "#0F172A", "muted": "#94A3B8", "link": "#2563EB"}
-COLOR_LABELS = {"primary": "Background", "accent": "Accent (highlights, shapes)", "text_on_primary": "Text on background",
-                "card": "Card / light panels", "text_on_card": "Text on cards"}
+DEFAULT_COLORS = {"primary": "#0A0F2C", "accent": "#1F3BFF", "accent2": "#2BD9A0", "card": "#EFF1FD",
+                  "text_on_primary": "#FFFFFF", "text_on_card": "#0A0F2C", "muted": "#94A3B8", "link": "#1F3BFF"}
+COLOR_LABELS = {"primary": "Background", "accent": "Accent (highlights, shapes)",
+                "accent2": "Second accent (dots, big numbers)", "text_on_primary": "Text on background",
+                "card": "Light slides / panels", "text_on_card": "Text on light slides"}
+MAX_PHOTOS = 40
 
 
 class BrandError(Exception):
@@ -278,6 +290,32 @@ def add_reference(uid: int, name: str, data: bytes) -> None:
     (_dir(uid) / "references" / _safe(name)).write_bytes(data)
 
 
+def add_photo(uid: int, name: str, data: bytes) -> str:
+    """Save a photo for photo layouts; returns its file name."""
+    if Path(name).suffix.lower().lstrip(".") not in IMAGE_TYPES:
+        raise BrandError(f"{name}: photos must be images ({', '.join(IMAGE_TYPES)}).")
+    _check_image(name, data)
+    d = _dir(uid) / "photos"
+    d.mkdir(exist_ok=True)
+    if len(photos(uid)) >= MAX_PHOTOS:
+        raise BrandError(f"You can keep up to {MAX_PHOTOS} photos. Remove one first.")
+    (d / _safe(name)).write_bytes(data)
+    return _safe(name)
+
+
+def photos_dir(uid: int) -> Path:
+    return _dir(uid) / "photos"
+
+
+def photos(uid: int) -> list[Path]:
+    d = _dir(uid) / "photos"
+    return sorted(p for p in d.iterdir() if p.is_file()) if d.exists() else []
+
+
+def remove_photo(uid: int, name: str) -> None:
+    (_dir(uid) / "photos" / _safe(name)).unlink(missing_ok=True)
+
+
 def references(uid: int) -> list[Path]:
     return sorted(p for p in (_dir(uid) / "references").iterdir() if p.is_file())
 
@@ -314,10 +352,12 @@ def load(uid: int, fallback_name: str = "My Brand") -> dict:
                      condensed=str(d / r["font_heading"]))
     if r.get("font_body"):
         fonts.update(medium=str(d / r["font_body"]), regular=str(d / r["font_body"]))
-    # the logo that's readable on the background color
+    # the logo that's readable on the background color (dark and light slides each pick their own)
     dark_bg = luminance(colors["primary"]) < 0.4
     logo = r.get("logo_dark_bg") if dark_bg else r.get("logo_light_bg")
     logo = logo or r.get("logo_dark_bg") or r.get("logo_light_bg")
+    on_dark = r.get("logo_dark_bg") or r.get("logo_light_bg")
+    on_light = r.get("logo_light_bg") or r.get("logo_dark_bg")
     name = r.get("name") or fallback_name
     return {
         "name": name,
@@ -329,6 +369,9 @@ def load(uid: int, fallback_name: str = "My Brand") -> dict:
         "colors": colors,
         "fonts": fonts,
         "logo_path": str(d / logo) if logo else "",
+        "logo_on_dark": str(d / on_dark) if on_dark else "",
+        "logo_on_light": str(d / on_light) if on_light else "",
+        "photos_dir": str(d / "photos"),
         "background_path": str(d / r["background"]) if r.get("background") else "",
         "layouts": LAYOUT_NOTES,
         "preferred_layouts": r.get("preferred_layouts") or [],
@@ -368,6 +411,9 @@ def for_agent(uid: int, fallback_name: str) -> dict:
     out["colors"] = {COLOR_LABELS.get(k, k): v for k, v in b["colors"].items() if k in COLOR_LABELS}
     if b["guidelines_text"]:
         out["brand_guidelines"] = b["guidelines_text"][:6000]
+    pics = [p.name for p in photos(uid)]
+    if pics:
+        out["photos"] = pics
     from . import templates
     mine = [{"layout": templates.layout_id(t), "name": t["name"], "suits": t.get("description", ""),
              "fields": templates.fields(t)} for t in b["templates"]]
